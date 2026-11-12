@@ -4519,6 +4519,13 @@ uart_pin:
 #   A comma separated list of pins to set prior to accessing the
 #   tmc2208 UART. This may be useful for configuring an analog mux for
 #   UART communication. The default is to not configure any pins.
+#uart_baud:
+#   The bit rate of the UART link to the driver. A higher rate makes
+#   each register read shorter, which matters to modules that read the
+#   driver often, such as [stall_monitor]. Drivers sharing a UART pin
+#   must use the same rate. On an RP2040, 160000 worked reliably;
+#   slower micro-controllers may not manage it. The default is 40000
+#   (9000 on AVR micro-controllers).
 #interpolate: True
 #   If true, enable step interpolation (the driver will internally
 #   step at a rate of 256 micro-steps). This interpolation does
@@ -4582,6 +4589,7 @@ by the name of the corresponding stepper config section (for example,
 uart_pin:
 #tx_pin:
 #select_pins:
+#uart_baud:
 #interpolate: True
 run_current:
 #hold_current:
