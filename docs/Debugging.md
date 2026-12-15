@@ -193,6 +193,32 @@ shutdown information. The information dumps from an MCU shutdown (if
 present) will be reordered by timestamp to assist in diagnosing cause
 and effect scenarios.
 
+## Finding out who sent a command
+
+Everything that talks to the printer from the same computer (scripts, other
+tools, the web interface through nginx) reaches Klipper from the same address,
+so after a surprise move the address alone does not say who sent it. Two log
+lines name the sender:
+
+* klippy.log has a `webhooks command` line for every `gcode/script`, restart
+  and emergency stop request that arrives on the API socket (the socket
+  Moonraker and the scan tools use). It shows the process on the other end of
+  the socket, with its user and its parent processes, taken from the kernel
+  (`SO_PEERCRED`), so it names a process running as root too. Moonraker's own
+  line shows the Moonraker process: look for its audit line next.
+* moonraker.log has a `COMMAND` line for every request that runs gcode,
+  restarts or stops the printer, or reboots the host. It shows the connection
+  address and port, the User-Agent, the address nginx forwarded, a websocket's
+  name and id, and for a client on the same computer the user and the process
+  chain that owns the connection (a client running as another user shows only
+  its user). The script is included, cut at 600 characters.
+
+A process chain such as `curl(123) < bash(120) < claude(738240)` ends at the
+program that started it. Compare the last name and pid with `ps` to tell which
+session or window it was. Changes to klippy code take effect only after
+`sudo systemctl restart klipper`: the RESTART and FIRMWARE_RESTART commands
+reload the configuration but not the Python modules.
+
 ## Testing with simulavr
 
 The [simulavr](http://www.nongnu.org/simulavr/) tool enables one to

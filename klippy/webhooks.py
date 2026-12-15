@@ -10,7 +10,9 @@ import json
 import logging
 import os
 import pwd
+import re
 import socket
+import struct
 import sys
 
 import numpy
@@ -217,6 +219,46 @@ class ServerSocket:
             os.chmod(socket_path, mode_int)
 
 
+# Requests over the API socket that move, restart or stop the printer are logged
+# with who sent them. Every client reaches Moonraker or this socket from the same
+# host, so the log says which process is on the other end of the socket (its pid
+# and user come from the kernel, which cannot be spoofed) and its parents.
+AUDITED_METHODS = (
+    "gcode/script",
+    "gcode/restart",
+    "gcode/firmware_restart",
+    "emergency_stop",
+)
+
+
+def describe_peer(sock):
+    try:
+        cred = sock.getsockopt(
+            socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
+        )
+        pid, uid, _gid = struct.unpack("3i", cred)
+    except (OSError, AttributeError, struct.error):
+        return "peer unknown"
+    names = []
+    cur = pid
+    while cur > 1 and len(names) < 5:
+        try:
+            with open("/proc/%d/stat" % (cur,)) as f:
+                match = re.match(r"\d+ \((.*)\) \S+ (\d+)", f.read())
+        except OSError:
+            break
+        if match is None:
+            break
+        names.append("%s(%d)" % (match.group(1), cur))
+        cur = int(match.group(2))
+    try:
+        with open("/proc/%d/cmdline" % (pid,), "rb") as f:
+            cmd = f.read().replace(b"\0", b" ").decode(errors="replace")
+    except OSError:
+        cmd = ""
+    return "pid=%d uid=%d %s cmd=%r" % (pid, uid, " < ".join(names), cmd[:160])
+
+
 class ClientConnection:
     def __init__(self, server, sock):
         self.printer = server.printer
@@ -231,7 +273,8 @@ class ClientConnection:
         self.partial_data = self.send_buffer = b""
         self.is_blocking = False
         self.blocking_count = 0
-        self.set_client_info("?", "New connection")
+        self.peer = describe_peer(sock)
+        self.set_client_info("?", "New connection from %s" % (self.peer,))
         self.request_log = collections.deque([], REQUEST_LOG_SIZE)
 
     def dump_request_log(self):
@@ -299,9 +342,28 @@ class ClientConnection:
                     "webhooks: Error decoding Server Request %s" % (req)
                 )
                 continue
+            method = web_request.get_method()
+            if method in AUDITED_METHODS:
+                logging.info(
+                    "webhooks command %s from client %s: %s: %s",
+                    method,
+                    self.uid,
+                    self.peer,
+                    self._summarize(web_request),
+                )
             self.reactor.register_callback(
                 lambda e, s=self, wr=web_request: s._process_request(wr)
             )
+
+    def _summarize(self, web_request):
+        if web_request.get_method() == "gcode/script":
+            text = str(web_request.params.get("script", ""))
+        else:
+            text = str(web_request.params)
+        text = text.replace("\n", " | ")
+        if len(text) > 600:
+            text = text[:600] + "..."
+        return text
 
     def _process_request(self, web_request):
         try:
