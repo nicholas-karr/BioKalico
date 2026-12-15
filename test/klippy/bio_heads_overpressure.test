@@ -1,0 +1,6 @@
+# A pressure over the head's limit is refused
+CONFIG bio_heads.cfg
+DICTIONARY atmega2560.dict
+SHOULD_FAIL
+
+HEAD_SET HEAD=air PRESSURE=400
