@@ -1,0 +1,4 @@
+# pulse_pin valve on firmware without the valve guard must fail
+SHOULD_FAIL
+CONFIG pulse_pin_valve.cfg
+DICTIONARY atmega2560.dict

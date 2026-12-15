@@ -1,0 +1,4 @@
+# hold_duty above the firmware limit must fail
+SHOULD_FAIL
+CONFIG pulse_pin_valve_hold_invalid.cfg
+DICTIONARY atmega2560_valve.dict

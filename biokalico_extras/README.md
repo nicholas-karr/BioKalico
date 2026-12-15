@@ -317,7 +317,14 @@ these two use a path relative to the including file instead:
     writing, since that page and its `machine.timelapse.*` API contract are
     upstream Mainsail features this component implements the backend of.
 
-    Per-layer frames land in their own per-print directory under
+    Every enabled webcam in Moonraker's webcam list is captured on each
+    layer and rendered to its own video (`<job>_<time>_<webcam>.mp4`). The
+    list is re-read per layer, so webcams added, removed or disabled in
+    Mainsail, or unplugged, take effect on the next layer with no restart;
+    the Timelapse Settings "Camera" choice can limit it to one webcam.
+
+    Per-layer frames land in their own per-print directory (one
+    subdirectory per webcam) under
     `~/printer_data/timelapse/tmp/` and are the actual troubleshooting
     artifact, not just encoder input - they're kept, individually openable,
     for the whole print, and are only deleted once a render of that exact

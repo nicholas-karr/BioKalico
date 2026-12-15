@@ -4338,6 +4338,36 @@ pin:
 #max_triggers_per_sec:
 #   Optional override for the runtime trigger-rate safety cap. If not
 #   set, a conservative per-MCU value is computed from MCU clock speed.
+#spike_us:
+#   Enables spike-and-hold drive, for solenoid valves that must not be
+#   held at full voltage. Each pulse drives the pin fully on for this
+#   many microseconds, then switches it at hold_duty for the rest of
+#   the pulse. A pulse no longer than spike_us is fully on. The default
+#   is to drive the pin fully on for the whole pulse. The MCU must run
+#   firmware with the config_pulse_out_hold command.
+#hold_duty:
+#   Fraction of each hold cycle the pin is on, between 0 and 1. Set it
+#   to the valve's hold voltage divided by its supply voltage (for
+#   example 3.2 / 24 = 0.133). Required when spike_us is set.
+#hold_cycle_us: 100
+#   Length of one hold cycle in microseconds (100 is 10 kHz). It must
+#   be well below the coil's time constant so the current stays steady.
+#max_pulse_width_us:
+#   If set, START_PULSE_PIN refuses a PULSE_WIDTH_US above this value,
+#   whatever the pulse rate. The 10% duty limit alone allows a long
+#   pulse at a slow rate. The default is no limit.
+#max_trigger_count:
+#   If set, START_PULSE_PIN refuses a TRIGGER_COUNT above this value
+#   and refuses 0 (a continuous train, which keeps running on the MCU if
+#   the host stops). The default is no limit.
+#valve: False
+#   Set to True for a solenoid valve on a board whose firmware has the
+#   valve guard (CONFIG_VALVE_GUARD). Klipper then refuses to start
+#   unless the MCU reports the guard, requires spike_us and hold_duty,
+#   an active high pin, and checks spike_us, hold_duty, the pulse train
+#   length and the coil budget against the limits built into the
+#   firmware. A mistake gives a startup or G-code error instead of an
+#   MCU shutdown. The firmware enforces the same limits itself.
 ```
 
 ### [pwm_cycle_time]
