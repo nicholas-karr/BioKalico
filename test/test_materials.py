@@ -602,3 +602,24 @@ def test_material_display_names_survive_a_restart(
             display_name.strip()
         )
         assert not (tmp_path / "state.cfg.corrupt").exists()
+
+
+def test_material_set_active_records_the_slot_in_use(
+    config_root: typing.Annotated[pathlib.Path, "test_configs/materials"],
+    tmp_path,
+):
+    # A tool change macro run by hand (T1 on a multi-head printer) records
+    # the head it selected, even when that head holds nothing yet.
+    start_args = {"config_file": str(config_root / "printer.cfg")}
+    with PrinterShim(start_args) as printer:
+        config = printer.lookup_object("configfile").read_main_config()
+        m = _load_materials(printer, config, tmp_path / "state.cfg")
+        printer.call("MATERIAL_SET_ACTIVE GROUP=sla SLOT=2")
+        assert m.get_active_slot("sla") == 2
+        printer.call("MATERIAL_SET_ACTIVE GROUP=sla SLOT=1")
+        assert m.get_active_slot("sla") == 1
+        with pytest.raises(Exception):
+            printer.call("MATERIAL_SET_ACTIVE GROUP=sla SLOT=99")
+        with pytest.raises(Exception):
+            printer.call("MATERIAL_SET_ACTIVE GROUP=nope SLOT=1")
+        assert m.get_active_slot("sla") == 1

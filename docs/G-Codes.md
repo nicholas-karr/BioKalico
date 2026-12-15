@@ -1296,6 +1296,14 @@ the slot as used now without requiring a measured amount, for example
 after an SLA vat swap. If `AMOUNT` is given it is subtracted as in
 `MATERIAL_CONSUME`. Fails if the slot is empty.
 
+#### MATERIAL_SET_ACTIVE
+`MATERIAL_SET_ACTIVE GROUP=<group_id> SLOT=<n>`: Record which slot of a
+group is in use now, without moving anything. Tool change macros that
+can also be run by hand (for example `T1` on a printer whose heads are
+the slots of a [material_selector](Config_Reference.md#material_selector))
+call it, so that `SELECT_MATERIAL` knows which head is in place. The slot
+may be empty.
+
 ### [mcp4018]
 
 The following command is available when a

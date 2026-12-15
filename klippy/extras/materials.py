@@ -226,6 +226,11 @@ class Materials:
             self.cmd_MATERIAL_MARK_USED,
             desc=self.cmd_MATERIAL_MARK_USED_help,
         )
+        gcode.register_command(
+            "MATERIAL_SET_ACTIVE",
+            self.cmd_MATERIAL_SET_ACTIVE,
+            desc=self.cmd_MATERIAL_SET_ACTIVE_help,
+        )
 
     def _load_state(self):
         parser = read_state_file(self.state_file, "materials")
@@ -654,6 +659,18 @@ class Materials:
         self.slots[(gid, idx)] = rec
         self._set_active(gid, idx)
         self._save_state()
+
+    cmd_MATERIAL_SET_ACTIVE_help = (
+        "Record which slot of a group is in use (GROUP= SLOT=), for example"
+        " after a tool change macro that was run by hand"
+    )
+
+    def cmd_MATERIAL_SET_ACTIVE(self, gcmd):
+        gid = gcmd.get("GROUP")
+        idx = gcmd.get_int("SLOT")
+        self._require_slot(gid, idx)
+        if self._active_slot(gid) != idx:
+            self.set_active_slot(gid, idx)
 
     cmd_MATERIAL_MARK_USED_help = (
         "Mark a material slot as used now (GROUP= SLOT= [AMOUNT=])"
