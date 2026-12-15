@@ -1152,6 +1152,15 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#plate_calibration" class="md-nav__link">
+    <span class="md-ellipsis">
+      plate_calibration
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#print_stats" class="md-nav__link">
     <span class="md-ellipsis">
       print_stats
@@ -1164,6 +1173,15 @@
   <a href="#probe" class="md-nav__link">
     <span class="md-ellipsis">
       probe
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pulse_pin" class="md-nav__link">
+    <span class="md-ellipsis">
+      pulse_pin
     </span>
   </a>
   
@@ -1218,6 +1236,15 @@
   <a href="#skew_correctionpy" class="md-nav__link">
     <span class="md-ellipsis">
       skew_correction.py
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stall_monitor" class="md-nav__link">
+    <span class="md-ellipsis">
+      stall_monitor
     </span>
   </a>
   
@@ -2981,6 +3008,15 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#plate_calibration" class="md-nav__link">
+    <span class="md-ellipsis">
+      plate_calibration
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#print_stats" class="md-nav__link">
     <span class="md-ellipsis">
       print_stats
@@ -2993,6 +3029,15 @@
   <a href="#probe" class="md-nav__link">
     <span class="md-ellipsis">
       probe
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pulse_pin" class="md-nav__link">
+    <span class="md-ellipsis">
+      pulse_pin
     </span>
   </a>
   
@@ -3047,6 +3092,15 @@
   <a href="#skew_correctionpy" class="md-nav__link">
     <span class="md-ellipsis">
       skew_correction.py
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stall_monitor" class="md-nav__link">
+    <span class="md-ellipsis">
+      stall_monitor
     </span>
   </a>
   
@@ -3581,7 +3635,7 @@ the image display server, which is asked every 5 seconds.</p>
 <li><code>projector_declined</code>: The last power command the projector refused,
   for example turning off while already off, or <code>None</code>.</li>
 <li><code>pause_reason</code>: Why <code>PROJECTOR_ON</code> paused the print, or <code>None</code>.</li>
-<li><code>standby_armed</code>, <code>standby_in_seconds</code>: Whether <code>PROJECTOR_STANDBY</code>
+<li><code>standby_armed</code>, <code>standby_in_seconds</code>: Whether the idle countdown
   will turn the projector off, and in how many seconds.</li>
 <li><code>status_stale</code>: True when the server has not answered for 15 seconds,
   so the values from it may be out of date.</li>
@@ -3724,6 +3778,29 @@ is defined):</p>
 <li><code>is_paused</code>: Returns true if a PAUSE command has been executed
   without a corresponding RESUME.</li>
 </ul>
+<h2 id="plate_calibration">plate_calibration<a class="headerlink" href="#plate_calibration" title="Permanent link">&para;</a></h2>
+<p>The following information is available in the
+<a href="Config_Reference.html#plate_calibration">plate_calibration</a> object:</p>
+<ul>
+<li><code>calibrated</code>: True when a build plate rectangle is saved and the
+  projector still has the resolution it was saved at.</li>
+<li><code>rect</code>: The saved build plate rectangle as <code>[x, y, width, height]</code> in
+  projector pixels, or <code>None</code>.</li>
+<li><code>screen</code>: The projector resolution <code>[width, height]</code> the rectangle was
+  saved at, or <code>None</code>.</li>
+<li><code>screen_mismatch</code>: True when the projector resolution has changed
+  since the rectangle was saved, so it needs to be set again.</li>
+<li><code>calibrated_at</code>: When the rectangle was saved, or <code>None</code>.</li>
+<li><code>preview</code>: <code>focus</code> or <code>rect</code> while a calibration pattern is shown,
+  otherwise <code>None</code>.</li>
+<li><code>sla_tool</code>: The name the projector focus height is saved under.</li>
+<li><code>origin_tool</code>: The name whose saved position the running print is
+  using as its origin, or <code>None</code>.</li>
+<li><code>offsets</code>: A dictionary keyed by tool name. Each entry holds the saved
+  <code>x</code>, <code>y</code> and <code>z</code> machine position of the front left corner of the
+  build plate for that tool. The <code>sla_tool</code> entry only has <code>z</code>, the
+  projector focus height.</li>
+</ul>
 <h2 id="print_stats">print_stats<a class="headerlink" href="#print_stats" title="Permanent link">&para;</a></h2>
 <p>The following information is available in the <code>print_stats</code> object
 (this object is automatically available if a
@@ -3753,6 +3830,15 @@ is defined):</p>
   command. Note, if this is used in a macro, due to the order of
   template expansion, the PROBE (or similar) command must be run prior
   to the macro containing this reference.</li>
+</ul>
+<h2 id="pulse_pin">pulse_pin<a class="headerlink" href="#pulse_pin" title="Permanent link">&para;</a></h2>
+<p>The following information is available in
+<a href="Config_Reference.html#pulse_pin">pulse_pin some_name</a> objects:</p>
+<ul>
+<li><code>pulse_width_us</code>, <code>triggers_per_sec</code>, <code>trigger_count</code>: The settings of
+  the last <code>START_PULSE_PIN</code> command, or the configured defaults if none
+  has run. <code>STOP_PULSE_PIN</code> sets <code>trigger_count</code> to 0.</li>
+<li><code>max_triggers_per_sec</code>: The highest pulse rate the pin accepts.</li>
 </ul>
 <h2 id="pwm_cycle_time">pwm_cycle_time<a class="headerlink" href="#pwm_cycle_time" title="Permanent link">&para;</a></h2>
 <p>The following information is available in
@@ -3813,6 +3899,22 @@ object:</p>
 object is available if any skew_correction is defined):</p>
 <ul>
 <li><code>current_profile_name</code>: Returns the name of the currently loaded SKEW_PROFILE.</li>
+</ul>
+<h2 id="stall_monitor">stall_monitor<a class="headerlink" href="#stall_monitor" title="Permanent link">&para;</a></h2>
+<p>The following information is available in
+<a href="Config_Reference.html#stall_monitor">stall_monitor some_name</a> objects:</p>
+<ul>
+<li><code>enabled</code>: True when stall detection is on.</li>
+<li><code>action</code>: What a detected stall does, <code>shutdown</code> or <code>report</code>.</li>
+<li><code>trip_ratio</code>: The fraction of the lowest normal reading below which a
+  reading counts as low.</li>
+<li><code>checked_time</code>: For how long (in seconds) motion was checked.</li>
+<li><code>stalls</code>: The number of stalls detected.</li>
+<li><code>last_stall</code>: A description of the last detected stall, or an empty
+  string.</li>
+<li><code>lowest_ratio["&lt;stepper&gt;"]</code>: The lowest reading the host took of the
+  stepper, as a fraction of the lowest normal reading for its motion,
+  or <code>None</code> if there is none yet.</li>
 </ul>
 <h2 id="stepper_enable">stepper_enable<a class="headerlink" href="#stepper_enable" title="Permanent link">&para;</a></h2>
 <p>The following information is available in the <code>stepper_enable</code> object (this

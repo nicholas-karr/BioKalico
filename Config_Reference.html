@@ -678,6 +678,15 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#z-only-kinematics" class="md-nav__link">
+    <span class="md-ellipsis">
+      Z-only Kinematics
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#none-kinematics" class="md-nav__link">
     <span class="md-ellipsis">
       None Kinematics
@@ -2244,6 +2253,15 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#plate_calibration" class="md-nav__link">
+    <span class="md-ellipsis">
+      [plate_calibration]
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#materials" class="md-nav__link">
     <span class="md-ellipsis">
       [materials]
@@ -2265,6 +2283,15 @@
   <a href="#material_slots" class="md-nav__link">
     <span class="md-ellipsis">
       [material_slots]
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stall_monitor" class="md-nav__link">
+    <span class="md-ellipsis">
+      [stall_monitor]
     </span>
   </a>
   
@@ -4167,6 +4194,15 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#z-only-kinematics" class="md-nav__link">
+    <span class="md-ellipsis">
+      Z-only Kinematics
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#none-kinematics" class="md-nav__link">
     <span class="md-ellipsis">
       None Kinematics
@@ -5733,6 +5769,15 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#plate_calibration" class="md-nav__link">
+    <span class="md-ellipsis">
+      [plate_calibration]
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#materials" class="md-nav__link">
     <span class="md-ellipsis">
       [materials]
@@ -5754,6 +5799,15 @@
   <a href="#material_slots" class="md-nav__link">
     <span class="md-ellipsis">
       [material_slots]
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stall_monitor" class="md-nav__link">
+    <span class="md-ellipsis">
+      [stall_monitor]
     </span>
   </a>
   
@@ -6751,6 +6805,28 @@ anchor_y:
 anchor_z:
 #   The X, Y, and Z position of the cable winch in cartesian space.
 #   These parameters must be provided.
+</code></pre></div>
+
+<h3 id="z-only-kinematics">Z-only Kinematics<a class="headerlink" href="#z-only-kinematics" title="Permanent link">&para;</a></h3>
+<p>Z-only kinematics drives a single Z axis, for machines such as SLA
+printers that move a build plate up and down but have no X or Y axis.
+Moves that change X or Y are rejected with an error. <code>G28</code> homes Z and
+ignores any X or Y request.</p>
+<p>Only parameters specific to Z-only printers are described here - see
+<a href="#common-kinematic-settings">common kinematic settings</a> for available
+parameters.</p>
+<div class="highlight"><pre><span></span><code>[printer]
+kinematics: z_only
+max_z_velocity:
+#   This sets the maximum velocity (in mm/s) of movement along the z
+#   axis. The default is to use max_velocity for max_z_velocity.
+max_z_accel:
+#   This sets the maximum acceleration (in mm/s^2) of movement along
+#   the z axis. The default is to use max_accel for max_z_accel.
+
+# The stepper_z section is used to describe the stepper controlling
+# the Z axis.
+[stepper_z]
 </code></pre></div>
 
 <h3 id="none-kinematics">None Kinematics<a class="headerlink" href="#none-kinematics" title="Permanent link">&para;</a></h3>
@@ -8652,8 +8728,11 @@ or a similar command.</p>
 configuration.</p>
 <div class="highlight"><pre><span></span><code>[dual_carriage]
 axis:
-#   The axis this extra carriage is on (either x or y). This parameter
-#   must be provided.
+#   The axis this extra carriage is on (x, y or z). This parameter
+#   must be provided. On z (cartesian kinematics only) the two carriages
+#   are two independent lifts, for example one per syringe on a
+#   multi-head bioprinter; SET_DUAL_CARRIAGE picks which lift G-code Z
+#   moves, and the other one stays where it is.
 #safe_distance:
 #   The minimum distance (in mm) to enforce between the dual and the primary
 #   carriages. If a G-Code command is executed that will bring the carriages
@@ -9762,6 +9841,36 @@ pin:
 #max_triggers_per_sec:
 #   Optional override for the runtime trigger-rate safety cap. If not
 #   set, a conservative per-MCU value is computed from MCU clock speed.
+#spike_us:
+#   Enables spike-and-hold drive, for solenoid valves that must not be
+#   held at full voltage. Each pulse drives the pin fully on for this
+#   many microseconds, then switches it at hold_duty for the rest of
+#   the pulse. A pulse no longer than spike_us is fully on. The default
+#   is to drive the pin fully on for the whole pulse. The MCU must run
+#   firmware with the config_pulse_out_hold command.
+#hold_duty:
+#   Fraction of each hold cycle the pin is on, between 0 and 1. Set it
+#   to the valve&#39;s hold voltage divided by its supply voltage (for
+#   example 3.2 / 24 = 0.133). Required when spike_us is set.
+#hold_cycle_us: 100
+#   Length of one hold cycle in microseconds (100 is 10 kHz). It must
+#   be well below the coil&#39;s time constant so the current stays steady.
+#max_pulse_width_us:
+#   If set, START_PULSE_PIN refuses a PULSE_WIDTH_US above this value,
+#   whatever the pulse rate. The 10% duty limit alone allows a long
+#   pulse at a slow rate. The default is no limit.
+#max_trigger_count:
+#   If set, START_PULSE_PIN refuses a TRIGGER_COUNT above this value
+#   and refuses 0 (a continuous train, which keeps running on the MCU if
+#   the host stops). The default is no limit.
+#valve: False
+#   Set to True for a solenoid valve on a board whose firmware has the
+#   valve guard (CONFIG_VALVE_GUARD). Klipper then refuses to start
+#   unless the MCU reports the guard, requires spike_us and hold_duty,
+#   an active high pin, and checks spike_us, hold_duty, the pulse train
+#   length and the coil budget against the limits built into the
+#   firmware. A mistake gives a startup or G-code error instead of an
+#   MCU shutdown. The firmware enforces the same limits itself.
 </code></pre></div>
 
 <h3 id="pwm_cycle_time">[pwm_cycle_time]<a class="headerlink" href="#pwm_cycle_time" title="Permanent link">&para;</a></h3>
@@ -9952,6 +10061,13 @@ uart_pin:
 #   A comma separated list of pins to set prior to accessing the
 #   tmc2208 UART. This may be useful for configuring an analog mux for
 #   UART communication. The default is to not configure any pins.
+#uart_baud:
+#   The bit rate of the UART link to the driver. A higher rate makes
+#   each register read shorter, which matters to modules that read the
+#   driver often, such as [stall_monitor]. Drivers sharing a UART pin
+#   must use the same rate. On an RP2040, 160000 worked reliably;
+#   slower micro-controllers may not manage it. The default is 40000
+#   (9000 on AVR micro-controllers).
 #interpolate: True
 #   If true, enable step interpolation (the driver will internally
 #   step at a rate of 256 micro-steps). This interpolation does
@@ -10012,6 +10128,7 @@ by the name of the corresponding stepper config section (for example,
 uart_pin:
 #tx_pin:
 #select_pins:
+#uart_baud:
 #interpolate: True
 run_current:
 #hold_current:
@@ -11818,6 +11935,26 @@ and <a href="Status_Reference.html#image_display">status reference</a>.</p>
 #   The default is not to check the file.
 </code></pre></div>
 
+<h3 id="plate_calibration">[plate_calibration]<a class="headerlink" href="#plate_calibration" title="Permanent link">&para;</a></h3>
+<p>Remembers the projector focus height, the build plate rectangle and
+each nozzle's front left corner of the build plate between restarts.
+The values are set in Mainsail from the projector card and kept in a
+state file, not in the printer config, so saving them does not restart
+Klipper. Requires an <a href="#image_display">image_display</a> section for the
+projector steps. See the <a href="G-Codes.html#plate_calibration">g-code commands</a>
+and <a href="Status_Reference.html#plate_calibration">status reference</a>.</p>
+<div class="highlight"><pre><span></span><code>[plate_calibration]
+#state_file: ~/printer_data/config/plate_calibration_state.cfg
+#   The file the calibration is saved to. The default is
+#   ~/printer_data/config/plate_calibration_state.cfg.
+#sla_tool: sla
+#   The name the projector&#39;s focus height is saved under. Give it the
+#   name of the [material_selector] section of the SLA materials, so a
+#   print that selects one of them gets the saved height as its Z0. If
+#   a [tool sla] section exists, the saved height is also applied to it
+#   as its gcode_z_offset. The default is sla.
+</code></pre></div>
+
 <h3 id="materials">[materials]<a class="headerlink" href="#materials" title="Permanent link">&para;</a></h3>
 <p>Material inventory tracking. Material definitions come from
 <a href="#material">material</a> sections and slot groups from
@@ -11887,6 +12024,87 @@ count:
 #params_&lt;name&gt;:
 #   Options starting with &quot;params_&quot; are stored as strings and shown on
 #   the group in Mainsail. params_color is checked as for [material].
+</code></pre></div>
+
+<h3 id="stall_monitor">[stall_monitor]<a class="headerlink" href="#stall_monitor" title="Permanent link">&para;</a></h3>
+<p>Stop the printer when a watched stepper stalls during a move, for
+example when the toolhead or a lift hits something (one may define any
+number of sections with a "stall_monitor" prefix). Only steppers driven
+by a <a href="#tmc2209">tmc2209</a> are supported. Give each group of steppers that
+move together a section of its own, for example one for X and Y and one
+for Z.</p>
+<p>The driver's stall threshold is a single value, so on its own it only
+fits one speed. This module learns the driver's StallGuard readings for
+each steady motion (the speed and direction of every watched stepper)
+while the printer moves, and treats readings well below the lowest of
+them as a stall. No calibration is needed. The learned readings are
+forgotten on a restart.</p>
+<p>The planned moves are read from the motion queue ahead of time, and
+only the stretches of constant speed in them are checked. For a stepper
+whose <a href="#tmc2209">tmc2209</a> section has a <code>diag_pin</code>, the driver does the
+checking: at the start of such a stretch it is given a threshold for
+that motion and a speed gate just below the motion's speed, and the
+micro-controller reports pulses on the pin. This checks every motor
+step and costs the host almost nothing. The same pin and driver
+settings are used for sensorless homing, and are put back before each
+homing move. A stepper without a <code>diag_pin</code> is read and compared by the
+host during those stretches, which is slower and uses more host CPU.</p>
+<p>A motion is only checked once it has been learned, which takes about a
+second and a half of steady movement. Short moves, and the first moves at a
+new speed or direction, are therefore not protected. Moves made
+with <code>FORCE_MOVE</code> or as a <code>manual_stepper</code> are not checked either.
+Expect a stall to be noticed after a few millimeters of travel, not at
+the first contact. A motor only stalls once it pushes with its full
+force, so this limits how long a collision lasts, not how hard it is.
+See the <a href="G-Codes.html#stall_monitor">command reference</a> for run-time
+control.</p>
+<div class="highlight"><pre><span></span><code>[stall_monitor my_monitor]
+steppers:
+#   A comma separated list of the steppers to watch, for example
+#   &quot;stepper_x, stepper_y&quot;. Each needs a [tmc2209 &lt;stepper&gt;] section
+#   whose stealthchop_threshold is above the printer&#39;s top speed,
+#   because the driver only measures load in stealthChop mode. On a
+#   CoreXY printer list both steppers. This parameter must be provided.
+#action: shutdown
+#   What to do when a stall is detected. With &quot;shutdown&quot; the printer is
+#   stopped at once, like an emergency stop: restart the firmware and
+#   home again afterwards. With &quot;report&quot; only a message is shown, which
+#   is useful to check for false alarms on a new machine or toolhead.
+#   The default is shutdown.
+#use_diag_pins: True
+#   Let the driver do the checking for steppers that have a diag_pin
+#   in their tmc2209 section. Set this to False to have the host read
+#   and compare every stepper instead. The default is True.
+#min_velocity: 12
+#   Stepper speed (in mm/s) below which nothing is checked. The
+#   driver&#39;s readings are too small to use while the motor turns
+#   slowly, below roughly a third of a revolution per second. Lower it
+#   for a lead screw axis, for example to 1.5 with a 4 mm lead. The
+#   default is 12.
+#trip_ratio: 0.75
+#   A reading counts as low when it is below this fraction of the
+#   lowest normal reading for the same motion. Lower it if
+#   QUERY_STALL_MONITOR shows normal moves coming close to it. The
+#   default is 0.75.
+#trip_count: 2
+#trip_window: 0.25
+#   A stall is detected when trip_count pulses or low readings are seen
+#   within trip_window seconds. A single one is ignored. The defaults
+#   are 2 and 0.25.
+#learn_samples: 48
+#   The number of readings of a motion needed before that motion is
+#   checked. They are taken 30 ms apart, so that they cover the slow
+#   swings in load a motion can have. Fewer readings learn faster but
+#   gave false stalls on fast travel moves. The default is 48.
+#settle_time: 0.1
+#   The time (in seconds) after the start of a stretch of constant
+#   speed before checking starts. The default is 0.1.
+#sample_interval: 0.01
+#   The time (in seconds) between the host&#39;s readings of a stepper
+#   that has no diag_pin, once its motion has been learned. A shorter
+#   interval notices fast stalls sooner, but one reading takes about
+#   5 ms at the default uart_baud of the driver, so raise that first
+#   (see the &quot;tmc2208&quot; section). The default is 0.01.
 </code></pre></div>
 
 <h3 id="toolheads">[toolheads]<a class="headerlink" href="#toolheads" title="Permanent link">&para;</a></h3>

@@ -1706,6 +1706,15 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#finding-out-who-sent-a-command" class="md-nav__link">
+    <span class="md-ellipsis">
+      Finding out who sent a command
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#testing-with-simulavr" class="md-nav__link">
     <span class="md-ellipsis">
       Testing with simulavr
@@ -2222,6 +2231,15 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#finding-out-who-sent-a-command" class="md-nav__link">
+    <span class="md-ellipsis">
+      Finding out who sent a command
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#testing-with-simulavr" class="md-nav__link">
     <span class="md-ellipsis">
       Testing with simulavr
@@ -2419,6 +2437,30 @@ cp /tmp/klippy.log .
 shutdown information. The information dumps from an MCU shutdown (if
 present) will be reordered by timestamp to assist in diagnosing cause
 and effect scenarios.</p>
+<h2 id="finding-out-who-sent-a-command">Finding out who sent a command<a class="headerlink" href="#finding-out-who-sent-a-command" title="Permanent link">&para;</a></h2>
+<p>Everything that talks to the printer from the same computer (scripts, other
+tools, the web interface through nginx) reaches Klipper from the same address,
+so after a surprise move the address alone does not say who sent it. Two log
+lines name the sender:</p>
+<ul>
+<li>klippy.log has a <code>webhooks command</code> line for every <code>gcode/script</code>, restart
+  and emergency stop request that arrives on the API socket (the socket
+  Moonraker and the scan tools use). It shows the process on the other end of
+  the socket, with its user and its parent processes, taken from the kernel
+  (<code>SO_PEERCRED</code>), so it names a process running as root too. Moonraker's own
+  line shows the Moonraker process: look for its audit line next.</li>
+<li>moonraker.log has a <code>COMMAND</code> line for every request that runs gcode,
+  restarts or stops the printer, or reboots the host. It shows the connection
+  address and port, the User-Agent, the address nginx forwarded, a websocket's
+  name and id, and for a client on the same computer the user and the process
+  chain that owns the connection (a client running as another user shows only
+  its user). The script is included, cut at 600 characters.</li>
+</ul>
+<p>A process chain such as <code>curl(123) &lt; bash(120) &lt; claude(738240)</code> ends at the
+program that started it. Compare the last name and pid with <code>ps</code> to tell which
+session or window it was. Changes to klippy code take effect only after
+<code>sudo systemctl restart klipper</code>: the RESTART and FIRMWARE_RESTART commands
+reload the configuration but not the Python modules.</p>
 <h2 id="testing-with-simulavr">Testing with simulavr<a class="headerlink" href="#testing-with-simulavr" title="Permanent link">&para;</a></h2>
 <p>The <a href="http://www.nongnu.org/simulavr/">simulavr</a> tool enables one to
 simulate an Atmel ATmega micro-controller. This section describes how
