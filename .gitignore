@@ -28,3 +28,6 @@ mkdocs-env/
 
 # downloaded klippy test dictionaries
 dict/
+
+# Local security audit notes (kept on the machine, not published)
+AUDIT_REPORT.md
