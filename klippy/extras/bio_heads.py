@@ -14,7 +14,18 @@
 #   HEADS_GROUP HEADS=a,b,c [LEAD=a]        print with several heads at once
 #   HEADS_GROUP CLEAR=1                     back to one head
 #   MIX_RATIO HEAD=<mixing> RATIO=a:b [RPM=] [PURGE=1]
+#   HEADS_GROUP TOOLHEAD=<t>                every head of one toolhead at once
 #   HEADS_SET_ACTIVE HEAD=<h>               (the tool-change macros call it)
+#
+# Toolheads: a toolhead is what one carriage or lift carries, and it can
+# carry several heads ([bio_toolhead <name>] sections; each head names its
+# `toolhead:`). The Printess has two (the left lift: left syringe and the
+# solenoid valve; the right lift: right syringe); the BioTrident's toolheads
+# are changed by hand, one on the carriage at a time (`unit:` names its
+# [toolhead_unit]). Heads on different toolheads print together only where
+# the hardware can: every one of those toolheads is on the printer and each
+# has its own carriage (`carriage:`). The status and HEADS show the heads
+# grouped by toolhead.
 #
 # A group ("copy" printing): every other head's plunger follows the lead
 # head's extrusion, scaled by its FLOW, so each head lays the same path at
@@ -24,7 +35,9 @@
 # plunger against the commanded extrusion. A new ratio only reaches the tip
 # after the nozzle's dead volume has been pushed through, which the status
 # shows (ratio_at_tip) and PURGE=1 or the slicer's lead shift
-# (scripts/mix_lag_shift.py) compensates.
+# (scripts/mix_lag_shift.py) compensates. The lab's printers have no mixing
+# nozzle: gradients on our hardware are dithered from separate heads (see
+# docs/Bio_Heads.md); this is kept for a printer that has one.
 #
 # Copyright (C) 2026 Nicholas Karr <nick@karrmedia.com>
 #
@@ -72,6 +85,54 @@ class ManualPlungerCounter:
         pass
 
 
+class BioToolhead:
+    """What one carriage or lift carries: one or more heads."""
+
+    def __init__(self, printer, name, display_name=None, carriage=None, unit=None, note=""):
+        self.printer = printer
+        self.name = name
+        self.display_name = display_name or name
+        self.carriage = carriage
+        self.unit = unit
+        self.note = note
+        self.heads = []
+
+    @classmethod
+    def from_config(cls, config):
+        name = config.get_name().split()[-1].lower()
+        return cls(config.get_printer(), name,
+                   config.get("display_name", name),
+                   config.get("carriage", None),
+                   config.get("unit", None),
+                   config.get("note", ""))
+
+    def unit_state(self):
+        if not self.unit:
+            return None
+        th = self.printer.lookup_object("toolheads", None)
+        unit = getattr(th, "heads", {}).get(self.unit) if th else None
+        return getattr(unit, "state", None) if unit is not None else "missing"
+
+    def is_mounted(self):
+        """On the printer now (a hand-changed toolhead: on the carriage)."""
+        return self.unit is None or self.unit_state() == "mounted"
+
+    def status(self, heads):
+        active = [n for n in self.heads if n in heads.group or n == heads.active]
+        return {
+            "name": self.name,
+            "display_name": self.display_name,
+            "carriage": self.carriage,
+            "unit": self.unit,
+            "unit_state": self.unit_state(),
+            "mounted": self.is_mounted(),
+            "heads": list(self.heads),
+            "active_heads": active,
+            "active": bool(active),
+            "note": self.note,
+        }
+
+
 class BioHead:
     def __init__(self, config, heads):
         self.printer = config.get_printer()
@@ -110,6 +171,11 @@ class BioHead:
         # a toolhead changed by hand ([toolhead_unit <name>]): usable only
         # while that toolhead is on the carriage
         self.toolhead_unit = config.get("toolhead_unit", None)
+        # the toolhead (carriage or lift) that carries this head; default:
+        # its toolhead_unit, or the printer's one toolhead
+        self.toolhead = config.get("toolhead", None)
+        if self.toolhead:
+            self.toolhead = self.toolhead.lower()
         self.note = config.get("note", "")
         if self.type in ("syringe",) and not (self.extruder_name or self.manual_stepper):
             raise config.error("[%s]: a syringe head needs extruder: or manual_stepper:" % config.get_name())
@@ -140,7 +206,8 @@ class BioHead:
             th = self.printer.lookup_object("toolheads", None)
             unit = getattr(th, "heads", {}).get(self.toolhead_unit) if th else None
             return unit is not None and getattr(unit, "state", None) == "mounted"
-        return True
+        t = self.heads.toolheads.get(self.toolhead)
+        return t.is_mounted() if t is not None else True
 
     # -- wiring (klippy:connect) --
     def connect(self):
@@ -211,6 +278,7 @@ class BioHead:
             "type": self.type,
             "tool": self.tool,
             "mounted": self.is_mounted(),
+            "toolhead": self.toolhead,
             "toolhead_unit": self.toolhead_unit,
             "material": self.material(eventtime),
             "active": self.name in g.group or self.name == g.active,
@@ -255,6 +323,8 @@ class BioHeads:
         self.printer = config.get_printer()
         self.heads = {}
         self.order = []
+        self.toolheads = {}
+        self.toolhead_order = []
         self.active = None
         self.group = []
         self.lead = None
@@ -278,6 +348,66 @@ class BioHeads:
         self.order.append(h.name)
         return h
 
+    def add_toolhead(self, config):
+        t = BioToolhead.from_config(config)
+        if t.name in self.toolheads:
+            raise config.error("Duplicate toolhead %s" % t.name)
+        self.toolheads[t.name] = t
+        self.toolhead_order.append(t.name)
+        return t
+
+    def _link_toolheads(self):
+        """Put every head on its toolhead; heads that name none go on their
+        toolhead_unit's, or on the printer's one toolhead."""
+        units = self.printer.lookup_object("toolheads", None)
+        for name in self.order:
+            h = self.heads[name]
+            if h.toolhead is None:
+                if h.toolhead_unit:
+                    key = h.toolhead_unit.lower()
+                    for t in self.toolheads.values():
+                        if t.unit == h.toolhead_unit:
+                            key = t.name
+                            break
+                else:
+                    key = "main"
+                h.toolhead = key
+            if h.toolhead not in self.toolheads:
+                if h.toolhead == "main" or h.toolhead_unit:
+                    unit = h.toolhead_unit
+                    u = getattr(units, "heads", {}).get(unit) if (units and unit) else None
+                    disp = getattr(u, "display_name", None) or ("Toolhead" if not unit else unit)
+                    self.toolheads[h.toolhead] = BioToolhead(self.printer, h.toolhead, disp, None, unit)
+                    self.toolhead_order.append(h.toolhead)
+                else:
+                    raise self.printer.config_error(
+                        "[bio_head %s]: toolhead '%s' has no [bio_toolhead %s] section"
+                        % (h.name, h.toolhead, h.toolhead))
+            t = self.toolheads[h.toolhead]
+            if h.name not in t.heads:
+                t.heads.append(h.name)
+
+    def together_error(self, names):
+        """Why these heads can't print at the same time, or None. Heads on one
+        toolhead can; heads on several toolheads only if each toolhead is on
+        the printer and has its own carriage."""
+        ths = []
+        for n in names:
+            t = self.heads[n].toolhead
+            if t not in ths:
+                ths.append(t)
+        if len(ths) <= 1:
+            return None
+        objs = [self.toolheads[t] for t in ths]
+        for t in objs:
+            if not t.is_mounted():
+                return "%s is not on the printer" % t.display_name
+        carriages = [t.carriage for t in objs]
+        if any(c is None for c in carriages) or len(set(carriages)) != len(carriages):
+            return ("%s are on one carriage: only one of them can print at a time"
+                    % " and ".join(t.display_name for t in objs))
+        return None
+
     # -- helpers --
     def ext_stepper(self, name):
         obj = self.printer.lookup_object(name, None)
@@ -294,6 +424,7 @@ class BioHeads:
         return self.counters[name]
 
     def _connect(self):
+        self._link_toolheads()
         for name in self.order:
             h = self.heads[name]
             h.connect()
@@ -458,6 +589,8 @@ class BioHeads:
             "lead": self.lead,
             "mode": self.mode,
             "heads": {n: self.heads[n].status(eventtime) for n in self.order},
+            "toolhead_order": list(self.toolhead_order),
+            "toolheads": {t: self.toolheads[t].status(self) for t in self.toolhead_order},
         }
 
     # -- commands --
@@ -468,7 +601,20 @@ class BioHeads:
         lines = ["Heads (active: %s, mode: %s%s)" % (
             st["active"], st["mode"],
             (", group: " + ", ".join(st["group"])) if st["group"] else "")]
-        for n in st["order"]:
+        for tn in st["toolhead_order"]:
+            t = st["toolheads"][tn]
+            tbits = []
+            if t["carriage"] is not None:
+                tbits.append("carriage %s" % t["carriage"])
+            if not t["mounted"]:
+                tbits.append("not on the printer")
+            lines.append("%s%s:" % (t["display_name"], (" (" + ", ".join(tbits) + ")") if tbits else ""))
+            lines.extend(self._head_lines(st, t["heads"]))
+        gcmd.respond_info("\n".join(lines))
+
+    def _head_lines(self, st, names):
+        lines = []
+        for n in names:
             h = st["heads"][n]
             bits = [h["type"]]
             if h.get("tool"):
@@ -486,7 +632,7 @@ class BioHeads:
                 bits.append("not mounted")
             bits.append(h["state"])
             lines.append("  %s: %s" % (h["display_name"], ", ".join(bits)))
-        gcmd.respond_info("\n".join(lines))
+        return lines
 
     cmd_HEAD_LOAD_help = "Record a loaded syringe. HEAD=<h> VOLUME=<uL> [MATERIAL=<name>]"
 
@@ -621,16 +767,37 @@ class BioHeads:
         h.state = "off" if h.name in self.group else "idle"
         gcmd.respond_info("%s stopped" % h.display_name)
 
-    cmd_HEADS_GROUP_help = "Print with several heads at once. HEADS=a,b,... [LEAD=a] | CLEAR=1"
+    cmd_HEADS_GROUP_help = "Print with several heads at once. HEADS=a,b,... [LEAD=a] | TOOLHEAD=<t> | CLEAR=1"
+
+    def _toolhead_heads(self, gcmd, tname):
+        tname = tname.strip().lower()
+        if tname not in self.toolheads:
+            raise gcmd.error("Unknown toolhead '%s'. Toolheads: %s" % (tname, ", ".join(self.toolhead_order)))
+        t = self.toolheads[tname]
+        names = [n for n in t.heads
+                 if self.heads[n].type in ("syringe", "pneumatic", "valve") and self.heads[n].is_mounted()
+                 and not (self.heads[n].type == "syringe" and not self.heads[n].extruder_name)]
+        valves = [n for n in names if self.heads[n].type == "valve"]
+        if valves and len(valves) != len(names):
+            # a toolhead with valves and syringes: its valves print together
+            names = valves
+        if len(names) < 2:
+            raise gcmd.error("%s has %s head that can print in a group"
+                             % (t.display_name, "one" if names else "no"))
+        return names
 
     def cmd_HEADS_GROUP(self, gcmd):
-        if gcmd.get_int("CLEAR", 0) or not gcmd.get("HEADS", "").strip():
+        tname = gcmd.get("TOOLHEAD", "")
+        if gcmd.get_int("CLEAR", 0) or not (gcmd.get("HEADS", "").strip() or tname.strip()):
             if self.group:
                 self._clear_group()
             if not gcmd.get_int("CLEAR", 0):
                 gcmd.respond_info("No group: one head prints")
             return
-        names = [n.strip().lower() for n in gcmd.get("HEADS").split(",") if n.strip()]
+        if gcmd.get("HEADS", "").strip():
+            names = [n.strip().lower() for n in gcmd.get("HEADS").split(",") if n.strip()]
+        else:
+            names = self._toolhead_heads(gcmd, tname)
         for n in names:
             if n not in self.heads:
                 raise gcmd.error("Unknown head '%s'" % n)
@@ -644,6 +811,9 @@ class BioHeads:
         valves = [n for n in names if self.heads[n].type == "valve"]
         if valves and len(valves) != len(names):
             raise gcmd.error("A group is all valves or all syringes/pneumatic heads, not both")
+        why = self.together_error(names)
+        if why:
+            raise gcmd.error("These heads can't print at the same time: %s" % why)
         if valves:
             # valves on one carriage (a multi-valve head): HEAD_PULSE GROUP=1
             # fires every enabled one, each prints at its own nozzle
@@ -755,3 +925,10 @@ def load_config_prefix(config):
     if heads is None:
         heads = config.get_printer().load_object(config, "bio_heads")
     return heads.add_head(config)
+
+
+def load_toolhead_prefix(config):
+    heads = config.get_printer().lookup_object("bio_heads", None)
+    if heads is None:
+        heads = config.get_printer().load_object(config, "bio_heads")
+    return heads.add_toolhead(config)
