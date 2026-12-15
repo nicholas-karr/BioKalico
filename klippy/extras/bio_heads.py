@@ -53,6 +53,25 @@ class PlungerCounter:
         pass
 
 
+class ManualPlungerCounter:
+    """Plunger travel of a [manual_stepper] syringe (mm, dispensing
+    positive), from its commanded position."""
+
+    def __init__(self, manual_stepper, direction):
+        self.ms = manual_stepper
+        self.dir = direction
+        self.ref = self.position()
+
+    def position(self):
+        return self.ms.get_status(0.0)["position"]
+
+    def mm(self):
+        return (self.position() - self.ref) * self.dir
+
+    def bank(self):
+        pass
+
+
 class BioHead:
     def __init__(self, config, heads):
         self.printer = config.get_printer()
@@ -62,6 +81,13 @@ class BioHead:
         self.display_name = config.get("display_name", self.name)
         self.tool = config.get("tool", "")
         self.extruder_name = config.get("extruder", None)
+        # or a plunger on a [manual_stepper] (BioTrident's syringe toolhead):
+        # prime/purge move it, its position counts the volume; it can't
+        # follow printing moves, so it can't print in a group
+        self.manual_stepper = config.get("manual_stepper", None)
+        self.dispense_direction = config.getchoice(
+            "dispense_direction", {"+": 1.0, "-": -1.0}, "+")
+        self.move_macro = config.get("move_macro", None)
         self.mix_steppers = [
             s.strip() for s in config.get("steppers", "").split(",") if s.strip()
         ]
@@ -81,9 +107,12 @@ class BioHead:
         self.copy_offset = config.getfloatlist("copy_offset", (0.0, 0.0), count=2)
         self.camera_crop = config.getfloatlist("camera_crop", None, count=4)
         self.mounted = config.getboolean("mounted", True)
+        # a toolhead changed by hand ([toolhead_unit <name>]): usable only
+        # while that toolhead is on the carriage
+        self.toolhead_unit = config.get("toolhead_unit", None)
         self.note = config.get("note", "")
-        if self.type in ("syringe",) and not self.extruder_name:
-            raise config.error("[%s]: a syringe head needs extruder:" % config.get_name())
+        if self.type in ("syringe",) and not (self.extruder_name or self.manual_stepper):
+            raise config.error("[%s]: a syringe head needs extruder: or manual_stepper:" % config.get_name())
         if self.type == "pneumatic" and not self.pressure_pin:
             raise config.error("[%s]: a pneumatic head needs pressure_pin:" % config.get_name())
         if self.type == "valve" and not self.valve_pin:
@@ -102,9 +131,26 @@ class BioHead:
         self.ratio_log = []          # (total_ul at change, ratio)
         self.counter = None
 
+    def is_mounted(self):
+        """Hardware exists (mounted:) and, for a hand-changed toolhead, it is
+        on the carriage now."""
+        if not self.mounted:
+            return False
+        if self.toolhead_unit:
+            th = self.printer.lookup_object("toolheads", None)
+            unit = getattr(th, "heads", {}).get(self.toolhead_unit) if th else None
+            return unit is not None and getattr(unit, "state", None) == "mounted"
+        return True
+
     # -- wiring (klippy:connect) --
     def connect(self):
-        if self.type == "syringe" and self.mounted:
+        if self.type == "syringe" and self.mounted and self.manual_stepper:
+            self.counter = ManualPlungerCounter(
+                self.printer.lookup_object("manual_stepper " + self.manual_stepper),
+                self.dispense_direction)
+            if self.barrel_diameter is None:
+                self.barrel_diameter = 8.66
+        elif self.type == "syringe" and self.mounted:
             ext = self.printer.lookup_object(self.extruder_name)
             self.counter = PlungerCounter(self.heads.ext_stepper(self.extruder_name))
             if self.barrel_diameter is None:
@@ -146,7 +192,12 @@ class BioHead:
     def ratio_at_tip(self, total_ul):
         """The ratio now leaving the tip: the newest one whose start has had
         the dead volume pushed through behind it."""
-        at_tip = self.ratio_log[0][1] if self.ratio_log else self.ratio
+        if not self.ratio_log:
+            return self.ratio
+        # before any change has reached the tip, it gives the ratio the
+        # nozzle was first filled with (the last one set before mixing began)
+        first = self.ratio_log[0][0]
+        at_tip = [r for s, r in self.ratio_log if s <= first + 1e-6][-1]
         for start, r in self.ratio_log:
             if total_ul - start >= self.dead_volume_ul:
                 at_tip = r
@@ -159,7 +210,8 @@ class BioHead:
             "display_name": self.display_name,
             "type": self.type,
             "tool": self.tool,
-            "mounted": self.mounted,
+            "mounted": self.is_mounted(),
+            "toolhead_unit": self.toolhead_unit,
             "material": self.material(eventtime),
             "active": self.name in g.group or self.name == g.active,
             "lead": self.name == g.lead,
@@ -245,7 +297,7 @@ class BioHeads:
         for name in self.order:
             h = self.heads[name]
             h.connect()
-            if h.counter is not None:
+            if h.counter is not None and h.extruder_name:
                 # heads on the same plunger share one counter
                 h.counter = self.counter(h.extruder_name)
         for h in self.heads.values():
@@ -317,6 +369,8 @@ class BioHeads:
 
     def _apply_group(self):
         """Point every group member's plunger at the lead's extrusion."""
+        if self.lead is None:
+            return
         lead = self.heads[self.lead]
         lead_ext = self._lead_extruder(lead)
         toolhead = self.printer.lookup_object("toolhead")
@@ -357,7 +411,16 @@ class BioHeads:
 
     def _extrude(self, h, ul, speed_ul_s, gcmd):
         """Push ul through one head (motion: the plunger moves)."""
-        if h.type == "syringe" or h.type == "mixing":
+        if h.type == "syringe" and h.manual_stepper:
+            mm = ul / h.ul_per_mm()
+            pos = h.counter.position() + h.dispense_direction * mm
+            speed = speed_ul_s / h.ul_per_mm()
+            if h.move_macro:
+                cmd = "%s POS=%.4f SPEED=%.4f" % (h.move_macro, pos, speed)
+            else:
+                cmd = "MANUAL_STEPPER STEPPER=%s MOVE=%.4f SPEED=%.4f" % (h.manual_stepper, pos, speed)
+            self.gcode.run_script_from_command(cmd)
+        elif h.type == "syringe" or h.type == "mixing":
             ext = h.extruder_name or h.mix_steppers[0]
             mm = ul / h.ul_per_mm()
             f = speed_ul_s / h.ul_per_mm() * 60.0
@@ -519,18 +582,20 @@ class BioHeads:
     cmd_HEAD_PULSE_help = "Fire a valve head. HEAD=<h> [COUNT=<n>] [WIDTH_US=<us>]"
 
     def cmd_HEAD_PULSE(self, gcmd):
-        h = self._head(gcmd)
-        if h.type != "valve":
-            raise gcmd.error("%s is not a valve head" % h.display_name)
-        if not h.mounted:
-            raise gcmd.error("%s is not mounted" % h.display_name)
+        targets = self._targets(gcmd)
+        for h in targets:
+            if h.type != "valve":
+                raise gcmd.error("%s is not a valve head" % h.display_name)
+            if not h.is_mounted():
+                raise gcmd.error("%s is not mounted" % h.display_name)
         count = gcmd.get_int("COUNT", 1, minval=1, maxval=100)
         width = gcmd.get_int("WIDTH_US", None, minval=100)
-        cmd = "START_PULSE_PIN PIN=%s TRIGGER_COUNT=%d" % (h.valve_pin, count)
-        if width:
-            cmd += " PULSE_WIDTH_US=%d" % width
-        self.gcode.run_script_from_command(cmd)
-        gcmd.respond_info("%s: %d pulse(s)" % (h.display_name, count))
+        for h in targets:
+            cmd = "START_PULSE_PIN PIN=%s TRIGGER_COUNT=%d" % (h.valve_pin, count)
+            if width:
+                cmd += " PULSE_WIDTH_US=%d" % width
+            self.gcode.run_script_from_command(cmd)
+        gcmd.respond_info("%s: %d pulse(s)" % (", ".join(h.display_name for h in targets), count))
 
     cmd_HEAD_STOP_help = "Stop a head (or ALL=1): pressure off, plunger off the group"
 
@@ -570,10 +635,28 @@ class BioHeads:
             if n not in self.heads:
                 raise gcmd.error("Unknown head '%s'" % n)
             h = self.heads[n]
-            if h.type not in ("syringe", "pneumatic"):
+            if h.type not in ("syringe", "pneumatic", "valve"):
                 raise gcmd.error("%s (%s) can't print in a group" % (h.display_name, h.type))
-            if not h.mounted:
+            if not h.is_mounted():
                 raise gcmd.error("%s is not mounted" % h.display_name)
+            if h.type == "syringe" and not h.extruder_name:
+                raise gcmd.error("%s's plunger can't follow printing moves (not an extruder)" % h.display_name)
+        valves = [n for n in names if self.heads[n].type == "valve"]
+        if valves and len(valves) != len(names):
+            raise gcmd.error("A group is all valves or all syringes/pneumatic heads, not both")
+        if valves:
+            # valves on one carriage (a multi-valve head): HEAD_PULSE GROUP=1
+            # fires every enabled one, each prints at its own nozzle
+            if self.group:
+                self._clear_group()
+            if self.mode == "mix":
+                self._end_mix()
+            self.group, self.lead, self.mode = names, None, "valves"
+            for n in names:
+                self.heads[n].enabled = True
+                self.heads[n].state = "in group"
+            gcmd.respond_info("Valve group: %s" % ", ".join(names))
+            return
         exts = [self.heads[n].extruder_name for n in names if self.heads[n].extruder_name]
         if len(set(exts)) != len(exts):
             raise gcmd.error("Two heads in the group share a plunger")
@@ -614,7 +697,7 @@ class BioHeads:
         h = self._head(gcmd)
         if h.type != "mixing":
             raise gcmd.error("%s is not a mixing head" % h.display_name)
-        if not h.mounted:
+        if not h.is_mounted():
             raise gcmd.error("%s is not mounted (its config is a template until the hardware exists)"
                              % h.display_name)
         if gcmd.get_int("OFF", 0):
@@ -643,8 +726,9 @@ class BioHeads:
         self.active = h.name
         self._apply_mix(h)
         self.gcode.run_script_from_command("ACTIVATE_EXTRUDER EXTRUDER=%s" % h.mix_steppers[0])
-        h.ratio_log.append((self.mix_total_ul(h), list(h.ratio)))
-        h.ratio_log = h.ratio_log[-50:]
+        if not h.ratio_log or h.ratio_log[-1][1] != h.ratio:
+            h.ratio_log.append((self.mix_total_ul(h), list(h.ratio)))
+            h.ratio_log = h.ratio_log[-50:]
         h.state = "mixing"
         if gcmd.get_int("PURGE", 0) and h.dead_volume_ul > 0:
             self._extrude(h, h.dead_volume_ul, gcmd.get_float("SPEED", 1.0, above=0.0), gcmd)

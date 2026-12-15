@@ -1,0 +1,5 @@
+# A head whose toolhead is off the carriage is refused
+CONFIG bio_heads.cfg
+DICTIONARY atmega2560.dict
+SHOULD_FAIL
+HEAD_PULSE HEAD=voff

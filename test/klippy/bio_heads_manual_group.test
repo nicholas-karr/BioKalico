@@ -1,0 +1,5 @@
+# A manual-stepper syringe can't print in a group
+CONFIG bio_heads.cfg
+DICTIONARY atmega2560.dict
+SHOULD_FAIL
+HEADS_GROUP HEADS=left,msyr
