@@ -25,3 +25,6 @@ site/
 env/
 venv/
 mkdocs-env/
+
+# downloaded klippy test dictionaries
+dict/
