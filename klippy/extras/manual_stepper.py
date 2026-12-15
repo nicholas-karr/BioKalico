@@ -140,6 +140,12 @@ class ManualStepper:
         elif gcmd.get_int("SYNC", 0):
             self.sync_print_time()
 
+    def get_status(self, eventtime):
+        return {
+            "position": self.rail.get_commanded_position(),
+            "mcu_position": self.steppers[0].get_mcu_position(),
+        }
+
     # Toolhead wrappers to support homing
     def flush_step_generation(self):
         self.sync_print_time()
