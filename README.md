@@ -28,6 +28,13 @@ Development](biokalico_extras/README.md#applying-changes-during-development)
 for which service to restart (or rebuild) for a given change - Mainsail
 source, a Klipper extra, a Moonraker component, or just a `.cfg` file.
 
+- [scripts/docker-test/README.md](scripts/docker-test/README.md): test the
+  installer, uncommitted changes included, in a fresh Debian container, and
+  run the simulated-printer tests against it.
+- `scripts/deploy-mainsail-kalico.sh --target user@host`: copy this tree,
+  uncommitted changes included, to another printer host and run the
+  installer's update there (`--help` lists the options).
+
 ## Documentation
 
 - [biokalico_extras/README.md](biokalico_extras/README.md): host setup with

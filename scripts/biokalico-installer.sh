@@ -377,7 +377,8 @@ sync_mainsail() {
 }
 
 install_mainsail_nginx() {
-    if ! command -v nginx >/dev/null 2>&1; then
+    # nginx lives in /usr/sbin, which is not on a normal user's PATH.
+    if ! command -v nginx >/dev/null 2>&1 && [[ ! -x /usr/sbin/nginx ]]; then
         command -v apt-get >/dev/null 2>&1 || { warn "mainsail: nginx missing and no apt-get, skipping web server setup"; return; }
         log "mainsail: installing nginx"
         sudo apt-get install --yes nginx
@@ -571,6 +572,8 @@ EOF
     # Avoid a default-server conflict on port 80 with nginx's stock site.
     sudo rm -f /etc/nginx/sites-enabled/default
 
+    allow_nginx_into_mainsail_dist
+
     if [[ "$fresh_install" -eq 0 && "$changed" -eq 0 ]]; then
         log "mainsail: nginx config unchanged, skipping reload"
         return
@@ -593,12 +596,41 @@ EOF
     fi
 }
 
+allow_nginx_into_mainsail_dist() {
+    # nginx runs as www-data and serves dist/ straight out of the user's
+    # home. Raspberry Pi OS creates home directories as 700, which makes
+    # every page a 403. Grant traverse-only access (o+x, not read) on each
+    # directory in the path that blocks www-data.
+    # Top-down, so a blocked parent is fixed before its children are tested.
+    id www-data &>/dev/null || return 0
+    local dir="" part
+    local -a parts
+    IFS=/ read -ra parts <<<"${MAINSAIL_DIR#/}/dist"
+    for part in "${parts[@]}"; do
+        dir="$dir/$part"
+        if [[ -d "$dir" ]] && ! sudo -u www-data test -x "$dir"; then
+            log "mainsail: letting nginx (www-data) traverse $dir"
+            sudo chmod o+x "$dir"
+        fi
+    done
+}
+
 ### mainsail-config ###########################################################
 
 sync_mainsail_config() {
     local before=""
     [[ -d "$MAINSAIL_CONFIG_DIR/.git" ]] && before="$(git -C "$MAINSAIL_CONFIG_DIR" rev-parse HEAD)"
     git_clone_or_pull "$MAINSAIL_CONFIG_DIR" "$MAINSAIL_CONFIG_ORIGIN" "master"
+
+    # printer.cfg includes mainsail.cfg from the config directory. Link it
+    # unless the user already has one there.
+    local link="$PRINTER_DATA/config/mainsail.cfg"
+    if [[ ! -e "$link" && ! -L "$link" ]]; then
+        log "mainsail-config: linking $link -> $MAINSAIL_CONFIG_DIR/mainsail.cfg"
+        mkdir -p "$PRINTER_DATA/config"
+        ln -s "$MAINSAIL_CONFIG_DIR/mainsail.cfg" "$link"
+    fi
+
     local after
     after="$(git -C "$MAINSAIL_CONFIG_DIR" rev-parse HEAD)"
     if [[ "$before" != "$after" ]]; then
@@ -890,7 +922,40 @@ EOF
         sudo systemctl daemon-reload
     fi
 
+    enable_oomd_kernel_features
     sudo systemctl enable --now systemd-oomd
+}
+
+enable_oomd_kernel_features() {
+    # systemd-oomd only starts when the kernel reports memory pressure (PSI)
+    # and has the memory cgroup controller. Raspberry Pi kernels ship with
+    # both turned off, so oomd silently skips itself. On a Pi, turn them on
+    # in cmdline.txt; elsewhere, just say what is missing.
+    local missing=()
+    [[ -e /proc/pressure/memory ]] || missing+=(psi=1)
+    grep -qw memory /sys/fs/cgroup/cgroup.controllers 2>/dev/null || missing+=(cgroup_enable=memory)
+    [[ ${#missing[@]} -eq 0 ]] && return 0
+
+    local cmdline=""
+    if [[ -f /boot/firmware/cmdline.txt ]]; then
+        cmdline=/boot/firmware/cmdline.txt
+    elif [[ -f /boot/cmdline.txt ]]; then
+        cmdline=/boot/cmdline.txt
+    fi
+    if [[ -z "$cmdline" ]]; then
+        warn "hardening: systemd-oomd will not run until the kernel is booted with: ${missing[*]}"
+        return 0
+    fi
+
+    local opt
+    for opt in "${missing[@]}"; do
+        if ! grep -qw -- "$opt" "$cmdline"; then
+            log "hardening: adding $opt to $cmdline (needed by systemd-oomd)"
+            # cmdline.txt must stay a single line.
+            sudo sed -i "1 s/\$/ $opt/" "$cmdline"
+        fi
+    done
+    warn "hardening: systemd-oomd starts after the next reboot (kernel options ${missing[*]})"
 }
 
 harden_oom_protections() {
