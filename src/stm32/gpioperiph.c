@@ -5,12 +5,17 @@
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
 #include "internal.h" // gpio_peripheral
+#include "valveguard.h" // valve_guard_check_pin
 
 // Set the mode, extended function and speed of a pin
 void
 gpio_peripheral(uint32_t gpio, uint32_t mode, int pullup)
 {
     GPIO_TypeDef *regs = digital_regs[GPIO2PORT(gpio)];
+
+    // Only the valve guard owner may drive a solenoid pin
+    if ((mode & 0xf) == 1 || (mode & 0xf) == 2)
+        valve_guard_check_pin(gpio);
 
     // Enable GPIO clock
     gpio_clock_enable(regs);

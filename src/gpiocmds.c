@@ -10,6 +10,7 @@
 #include "board/misc.h" // timer_is_before
 #include "command.h" // DECL_COMMAND
 #include "sched.h" // sched_add_timer
+#include "valveguard.h" // valve_guard_unlock
 
 struct digital_out_s {
     struct timer timer;
@@ -33,15 +34,71 @@ struct pulse_out_s {
     struct timer timer;
     struct gpio_out pin;
     uint32_t pulse_width, off_duration, remaining;
+    uint32_t spike_ticks, hold_on_ticks, hold_off_ticks, pulse_end;
     uint8_t flags;
     uint8_t pulse_value, default_value;
+#if CONFIG_VALVE_GUARD
+    uint8_t guarded, hold_set;
+    uint32_t cost;
+    uint64_t bucket;
+#endif
 };
 
 enum {
-    PF_ACTIVE=1<<0, PF_PIN_ON=1<<1, PF_INFINITE=1<<2
+    PF_ACTIVE=1<<0, PF_PIN_ON=1<<1, PF_INFINITE=1<<2, PF_HOLD_ON=1<<3
 };
 
 static uint_fast8_t digital_load_event(struct timer *timer);
+static uint_fast8_t pulse_event(struct timer *timer);
+
+#if CONFIG_VALVE_GUARD
+// Cost of a pulse in timer ticks of full-voltage on time: the spike plus
+// the hold time weighted by the hold duty
+static uint32_t
+pulse_cost(struct pulse_out_s *p, uint32_t width)
+{
+    uint32_t spike = p->spike_ticks;
+    if (!p->hold_set || spike >= width)
+        return width;
+    uint64_t cycle = (uint64_t)p->hold_on_ticks + p->hold_off_ticks;
+    return spike + (uint32_t)((uint64_t)(width - spike) * p->hold_on_ticks
+                              / cycle);
+}
+
+// Charge the coil budget of a valve pulse. A pulse over budget shuts down
+static void
+valve_charge(struct pulse_out_s *p)
+{
+    uint64_t cap = (uint64_t)CONFIG_VALVE_GUARD_BUDGET_PERMILLE
+        * CONFIG_VALVE_GUARD_BUDGET_WINDOW_S * (CONFIG_CLOCK_FREQ / 1000);
+    p->bucket += p->cost;
+    if (p->bucket > cap)
+        shutdown("Valve coil budget exceeded");
+}
+#endif
+
+// Spike-and-hold: after the spike, toggle the pin at the hold duty
+// until the end of the pulse
+static uint_fast8_t
+pulse_hold_event(struct timer *timer)
+{
+    struct pulse_out_s *p = container_of(timer, struct pulse_out_s, timer);
+    uint32_t waketime = p->timer.waketime;
+    if (p->flags & PF_HOLD_ON) {
+        gpio_out_write(p->pin, p->default_value);
+        waketime += p->hold_off_ticks;
+    } else {
+        gpio_out_write(p->pin, p->pulse_value);
+        waketime += p->hold_on_ticks;
+    }
+    p->flags ^= PF_HOLD_ON;
+    if (!timer_is_before(waketime, p->pulse_end)) {
+        waketime = p->pulse_end;
+        p->timer.func = pulse_event;
+    }
+    p->timer.waketime = waketime;
+    return SF_RESCHEDULE;
+}
 
 // Scheduled pulse train event
 static uint_fast8_t
@@ -53,13 +110,25 @@ pulse_event(struct timer *timer)
         return SF_DONE;
     if (!(flags & PF_PIN_ON)) {
         gpio_out_write(p->pin, p->pulse_value);
-        p->flags = flags | PF_PIN_ON;
-        p->timer.waketime += p->pulse_width;
+#if CONFIG_VALVE_GUARD
+        if (p->guarded)
+            valve_charge(p);
+#endif
+        uint32_t start = p->timer.waketime;
+        p->pulse_end = start + p->pulse_width;
+        if (p->spike_ticks && p->spike_ticks < p->pulse_width) {
+            p->flags = flags | PF_PIN_ON | PF_HOLD_ON;
+            p->timer.waketime = start + p->spike_ticks;
+            p->timer.func = pulse_hold_event;
+        } else {
+            p->flags = flags | PF_PIN_ON;
+            p->timer.waketime = p->pulse_end;
+        }
         return SF_RESCHEDULE;
     }
 
     gpio_out_write(p->pin, p->default_value);
-    flags &= ~PF_PIN_ON;
+    flags &= ~(PF_PIN_ON | PF_HOLD_ON);
     if (!(flags & PF_INFINITE)) {
         uint32_t remaining = p->remaining;
         if (!remaining) {
@@ -224,16 +293,50 @@ DECL_COMMAND(command_queue_digital_out,
 void
 command_config_pulse_out(uint32_t *args)
 {
+    int guarded = valve_guard_is_valve_pin(args[1]);
+    if (guarded && (!args[2] || args[3]))
+        shutdown("Solenoid pin must be active high");
+    valve_guard_unlock(guarded);
     struct gpio_out pin = gpio_out_setup(args[1], !!args[3]);
+    valve_guard_unlock(0);
     struct pulse_out_s *p = oid_alloc(args[0], command_config_pulse_out
                                       , sizeof(*p));
     p->pin = pin;
     p->pulse_value = !!args[2];
     p->default_value = !!args[3];
     p->flags = 0;
+#if CONFIG_VALVE_GUARD
+    p->guarded = guarded;
+#endif
 }
 DECL_COMMAND(command_config_pulse_out,
              "config_pulse_out oid=%c pin=%u value=%c default_value=%c");
+
+void
+command_config_pulse_out_hold(uint32_t *args)
+{
+    struct pulse_out_s *p = oid_lookup(args[0], command_config_pulse_out);
+    uint32_t spike_ticks = args[1], hold_on = args[2], hold_off = args[3];
+    if (!spike_ticks || !hold_on || !hold_off)
+        shutdown("Invalid pulse hold timing");
+#if CONFIG_VALVE_GUARD
+    if (p->guarded) {
+        uint64_t cycle = (uint64_t)hold_on + hold_off;
+        if (spike_ticks > timer_from_us(CONFIG_VALVE_GUARD_MAX_SPIKE_US))
+            shutdown("Valve spike above the limit");
+        if ((uint64_t)hold_on * 100
+            > cycle * CONFIG_VALVE_GUARD_MAX_HOLD_PERCENT)
+            shutdown("Valve hold duty above the limit");
+        p->hold_set = 1;
+    }
+#endif
+    p->spike_ticks = spike_ticks;
+    p->hold_on_ticks = hold_on;
+    p->hold_off_ticks = hold_off;
+}
+DECL_COMMAND(command_config_pulse_out_hold,
+             "config_pulse_out_hold oid=%c spike_ticks=%u hold_on_ticks=%u"
+             " hold_off_ticks=%u");
 
 void
 command_start_pulse_out(uint32_t *args)
@@ -246,6 +349,24 @@ command_start_pulse_out(uint32_t *args)
         shutdown("Pulse period must be greater than pulse width");
     if (pulse_width > period / 10)
         shutdown("Pulse duty cycle exceeds 10%");
+#if CONFIG_VALVE_GUARD
+    if (p->guarded) {
+        if (!p->hold_set)
+            shutdown("Solenoid pin needs spike and hold");
+        // A continuous train (count 0) stops at the train limit
+        uint64_t max_pulses = (uint64_t)CONFIG_VALVE_GUARD_MAX_TRAIN_S
+            * CONFIG_CLOCK_FREQ / period;
+        if (max_pulses > 0xffffffff)
+            max_pulses = 0xffffffff;
+        if (!max_pulses)
+            max_pulses = 1;
+        if (!count)
+            count = max_pulses;
+        else if (count > max_pulses)
+            shutdown("Pulse train longer than the limit");
+        p->cost = pulse_cost(p, pulse_width);
+    }
+#endif
 
     irq_disable();
     sched_del_timer(&p->timer);
@@ -321,6 +442,29 @@ pulse_out_shutdown(void)
     }
 }
 DECL_SHUTDOWN(pulse_out_shutdown);
+
+#if CONFIG_VALVE_GUARD
+// Refill the coil budgets at their sustained rate
+void
+valve_guard_task(void)
+{
+    static uint32_t last;
+    uint32_t now = timer_read_time(), dt = now - last;
+    if (dt < timer_from_us(1000))
+        return;
+    last = now;
+    uint64_t refill = (uint64_t)dt * CONFIG_VALVE_GUARD_BUDGET_PERMILLE / 1000;
+    uint8_t i;
+    struct pulse_out_s *p;
+    irqstatus_t flag = irq_save();
+    foreach_oid(i, p, command_config_pulse_out) {
+        if (p->guarded)
+            p->bucket = p->bucket > refill ? p->bucket - refill : 0;
+    }
+    irq_restore(flag);
+}
+DECL_TASK(valve_guard_task);
+#endif
 
 void
 command_set_digital_out(uint32_t *args)

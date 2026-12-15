@@ -572,4 +572,57 @@ config STM32_CANBUS_PH13_PH14
     bool
     default y if STM32_MMENU_CANBUS_PH13_PH14 || STM32_CMENU_CANBUS_PH13_PH14
 
+######################################################################
+# Solenoid valve guard
+######################################################################
+
+config VALVE_GUARD
+    bool "Solenoid valve guard (SIAT 4385302A board: PC10, PC11, PC12, PA15)"
+    depends on MACH_STM32F4
+    default n
+    help
+        Reserve the four solenoid outputs of the SIAT 4385302A board for
+        [pulse_pin] sections with spike_us and hold_duty, and enforce the
+        limits below in the firmware. The host cannot change them. Other
+        uses of these pins (output_pin, PWM, SPI and so on) shut the MCU
+        down. Use a firmware without this option only on boards that do
+        not drive a solenoid.
+
+config VALVE_GUARD_MAX_SPIKE_US
+    int "Longest full-voltage spike (microseconds)"
+    depends on VALVE_GUARD
+    default 2000
+    range 100 20000
+
+config VALVE_GUARD_MAX_HOLD_PERCENT
+    int "Highest hold duty after the spike (percent)"
+    depends on VALVE_GUARD
+    default 20
+    range 1 50
+
+config VALVE_GUARD_BUDGET_PERMILLE
+    int "Sustained coil budget (per mille of full-voltage on time)"
+    depends on VALVE_GUARD
+    default 20
+    range 1 200
+    help
+        A pulse costs its spike plus its hold time weighted by the hold
+        duty. The budget refills at this fraction of real time. For a 24V
+        38 ohm coil, 20 is about 0.3 W.
+
+config VALVE_GUARD_BUDGET_WINDOW_S
+    int "Burst window of the coil budget (seconds)"
+    depends on VALVE_GUARD
+    default 10
+    range 1 60
+
+config VALVE_GUARD_MAX_TRAIN_S
+    int "Longest pulse train (seconds)"
+    depends on VALVE_GUARD
+    default 600
+    range 1 3600
+    help
+        A continuous train (count 0) stops by itself after this time,
+        so a host that dies mid-train cannot leave the valve pulsing.
+
 endif
