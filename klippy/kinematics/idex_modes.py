@@ -276,7 +276,7 @@ class DualCarriages:
 
 
 class DualCarriagesRail:
-    ENC_AXES = [b"x", b"y"]
+    ENC_AXES = [b"x", b"y", b"z"]
 
     def __init__(self, rail, axis, active):
         self.rail = rail
@@ -291,10 +291,12 @@ class DualCarriagesRail:
             sk = ffi_main.gc(ffi_lib.dual_carriage_alloc(), ffi_lib.free)
             orig_sk = s.get_stepper_kinematics()
             ffi_lib.dual_carriage_set_sk(sk, orig_sk)
-            # Set the default transform for the other axis
-            ffi_lib.dual_carriage_set_transform(
-                sk, self.ENC_AXES[1 - axis], 1.0, 0.0
-            )
+            # Set the default transform for the other axes
+            for other in range(len(self.ENC_AXES)):
+                if other != axis:
+                    ffi_lib.dual_carriage_set_transform(
+                        sk, self.ENC_AXES[other], 1.0, 0.0
+                    )
             self.dc_stepper_kinematics.append(sk)
             self.orig_stepper_kinematics.append(orig_sk)
             s.set_stepper_kinematics(sk)

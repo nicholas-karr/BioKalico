@@ -17,7 +17,7 @@ struct dual_carriage_stepper {
     struct stepper_kinematics sk;
     struct stepper_kinematics *orig_sk;
     struct move m;
-    double x_scale, x_offs, y_scale, y_offs;
+    double x_scale, x_offs, y_scale, y_offs, z_scale, z_offs;
 };
 
 double
@@ -29,7 +29,7 @@ dual_carriage_calc_position(struct stepper_kinematics *sk, struct move *m
     struct coord pos = move_get_coord(m, move_time);
     dc->m.start_pos.x = pos.x * dc->x_scale + dc->x_offs;
     dc->m.start_pos.y = pos.y * dc->y_scale + dc->y_offs;
-    dc->m.start_pos.z = pos.z;
+    dc->m.start_pos.z = pos.z * dc->z_scale + dc->z_offs;
     return dc->orig_sk->calc_position_cb(dc->orig_sk, &dc->m, DUMMY_T);
 }
 
@@ -68,6 +68,15 @@ dual_carriage_set_transform(struct stepper_kinematics *sk, char axis
             dc->sk.active_flags |= AF_Y;
         return 0;
     }
+    if (axis == 'z') {
+        dc->z_scale = scale;
+        dc->z_offs = offs;
+        if (!scale)
+            dc->sk.active_flags &= ~AF_Z;
+        else if (scale && dc->orig_sk->active_flags & AF_Z)
+            dc->sk.active_flags |= AF_Z;
+        return 0;
+    }
     return -1;
 }
 
@@ -76,6 +85,7 @@ dual_carriage_alloc(void)
 {
     struct dual_carriage_stepper *dc = malloc(sizeof(*dc));
     memset(dc, 0, sizeof(*dc));
+    dc->x_scale = dc->y_scale = dc->z_scale = 1.;
     dc->m.move_t = 2. * DUMMY_T;
     return &dc->sk;
 }

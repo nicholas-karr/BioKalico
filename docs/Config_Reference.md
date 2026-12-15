@@ -3093,8 +3093,11 @@ configuration.
 ```
 [dual_carriage]
 axis:
-#   The axis this extra carriage is on (either x or y). This parameter
-#   must be provided.
+#   The axis this extra carriage is on (x, y or z). This parameter
+#   must be provided. On z (cartesian kinematics only) the two carriages
+#   are two independent lifts, for example one per syringe on a
+#   multi-head bioprinter; SET_DUAL_CARRIAGE picks which lift G-code Z
+#   moves, and the other one stays where it is.
 #safe_distance:
 #   The minimum distance (in mm) to enforce between the dual and the primary
 #   carriages. If a G-Code command is executed that will bring the carriages
