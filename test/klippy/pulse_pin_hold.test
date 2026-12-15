@@ -1,0 +1,11 @@
+# Test case for pulse_pin spike-and-hold
+CONFIG pulse_pin_hold.cfg
+DICTIONARY atmega2560.dict
+
+# Pulse longer than the spike, so the hold phase runs
+START_PULSE_PIN PIN=test_hold_pin
+
+# Pulse no longer than the spike, so it is fully on
+START_PULSE_PIN PIN=test_hold_pin PULSE_WIDTH_US=400 TRIGGERS_PER_SEC=5 TRIGGER_COUNT=2
+
+STOP_PULSE_PIN PIN=test_hold_pin

@@ -1,0 +1,4 @@
+# Test case for pulse_pin spike_us without hold_duty
+SHOULD_FAIL
+CONFIG pulse_pin_hold_invalid.cfg
+DICTIONARY atmega2560.dict

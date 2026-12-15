@@ -1,0 +1,6 @@
+# A train over the coil budget must fail
+SHOULD_FAIL
+CONFIG pulse_pin_valve.cfg
+DICTIONARY stm32f405_valve.dict
+
+START_PULSE_PIN PIN=test_valve_pin PULSE_WIDTH_US=5000 TRIGGERS_PER_SEC=18 TRIGGER_COUNT=0

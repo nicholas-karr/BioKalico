@@ -1,0 +1,6 @@
+# Test case for pulse_pin continuous train refused by max_trigger_count
+SHOULD_FAIL
+CONFIG pulse_pin_limits.cfg
+DICTIONARY atmega2560.dict
+
+START_PULSE_PIN PIN=test_limits_pin PULSE_WIDTH_US=2000 TRIGGERS_PER_SEC=1 TRIGGER_COUNT=0

@@ -1,0 +1,4 @@
+# spike_us above the firmware limit must fail
+SHOULD_FAIL
+CONFIG pulse_pin_valve_spike_invalid.cfg
+DICTIONARY stm32f405_valve.dict

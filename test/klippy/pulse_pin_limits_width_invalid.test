@@ -1,0 +1,6 @@
+# Test case for pulse_pin pulse width above max_pulse_width_us
+SHOULD_FAIL
+CONFIG pulse_pin_limits.cfg
+DICTIONARY atmega2560.dict
+
+START_PULSE_PIN PIN=test_limits_pin PULSE_WIDTH_US=5001 TRIGGERS_PER_SEC=1 TRIGGER_COUNT=1
