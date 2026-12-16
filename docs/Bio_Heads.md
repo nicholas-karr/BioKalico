@@ -43,6 +43,7 @@ flow.
 display_name: Left lift
 carriage: 0            # heads on toolheads with different carriages can print together
 #unit: <toolhead_unit>  # a toolhead changed by hand: its heads are usable only while it is on
+#z_tolerance: 0.1      # mm; tips on this toolhead further apart than this get a note
 
 [bio_head left]
 type: syringe          # syringe | pneumatic | valve | mixing | uv | fdm | camera
@@ -50,6 +51,7 @@ toolhead: left_lift
 tool: T0
 extruder: extruder
 barrel_ml: 3
+#tip_z: 0              # tip height, mm, higher = further from the bed (default: from _HEADS offsets)
 ```
 
 A head without `toolhead:` goes on its `toolhead_unit:`'s toolhead, or on
@@ -59,7 +61,8 @@ one toolhead called `main`.
 
 `order`, `heads` (each head: type, toolhead, mounted, active, state, volume
 left, ...), `toolhead_order`, `toolheads` (each: display_name, carriage,
-unit, mounted, heads, active_heads, active), `active`, `group`, `lead`,
+unit, mounted, heads, active_heads, active, shares_z, z_tolerance, z_notes),
+each head also has `tip_z`, `active`, `group`, `lead`,
 `mode` (single, copy, valves, mix).
 
 ## Tool changes on the Printess
@@ -71,6 +74,37 @@ to the side), the stage goes as near as it can and the needle stays raised;
 during a print the change is refused with an error and nothing changes. The
 stage moves before the new head's offsets are applied, so a failed move
 leaves the old head selected as it was.
+
+## Heads that share a lift (one Z)
+
+All heads on one `[bio_toolhead]` go up and down together: a toolhead is
+one Z carriage. On the Printess the left lift carries the left syringe and
+the solenoid valve, and the right lift carries the right syringe alone. On
+the BioTrident every toolhead (and every valve of a multi-valve head) is on
+carriage 0, so the heads there differ only in X and Y.
+
+A head's tip height is `tip_z` (from its config, `HEAD_SET HEAD=<h>
+TIP_Z=<mm>`, or on the Printess minus its Z offset in `_HEADS`, so a larger
+touch-off height means a lower tip). When two heads on one toolhead differ
+by more than `z_tolerance`:
+
+- `HEADS` and the toolhead's `z_notes` say which tip is lower and by how much.
+- `HEADS_Z_CHECK HEAD=<h>` (run by `T0`/`T1`/`T2` before anything moves)
+  warns when a head on the same lift hangs below `<h>`, because it would
+  touch the print. During a print it refuses the change and nothing moves.
+- The heads on that toolhead can't print as a group (`HEADS_GROUP`): they
+  print at one height. Level the tips, then record it with `HEAD_SET TIP_Z=`.
+
+Heads on different lifts each keep their own height, as long as the other
+lifts follow the first one. A plain `HEADS_GROUP HEADS=left,right` is
+refused, because the right lift would stay parked; use `HEADS_COPY ON=1`,
+which puts the right lift in copy mode at its own needle height (the left
+lift drops by the difference when the right needle is the lower one, so the
+right lift never goes past its top stop). Tool changes (`T0` then `T1`) park
+the lift that is not printing and lower the other one to its own height.
+
+The slicer never asks for a separate Z per head: BioSlicer writes one Z and
+`T<n>`, and the T macros add each head's offset.
 
 ## Mixing ratio and gradients
 
