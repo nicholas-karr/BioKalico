@@ -2089,6 +2089,15 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#heads-that-share-a-lift-one-z" class="md-nav__link">
+    <span class="md-ellipsis">
+      Heads that share a lift (one Z)
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#mixing-ratio-and-gradients" class="md-nav__link">
     <span class="md-ellipsis">
       Mixing ratio and gradients
@@ -2175,6 +2184,7 @@ flow.</p>
 display_name: Left lift
 carriage: 0            # heads on toolheads with different carriages can print together
 #unit: &lt;toolhead_unit&gt;  # a toolhead changed by hand: its heads are usable only while it is on
+#z_tolerance: 0.1      # mm; tips on this toolhead further apart than this get a note
 
 [bio_head left]
 type: syringe          # syringe | pneumatic | valve | mixing | uv | fdm | camera
@@ -2182,6 +2192,7 @@ toolhead: left_lift
 tool: T0
 extruder: extruder
 barrel_ml: 3
+#tip_z: 0              # tip height, mm, higher = further from the bed (default: from _HEADS offsets)
 </code></pre></div>
 
 <p>A head without <code>toolhead:</code> goes on its <code>toolhead_unit:</code>'s toolhead, or on
@@ -2189,7 +2200,8 @@ one toolhead called <code>main</code>.</p>
 <h2 id="status-printerbio_heads">Status (<code>printer.bio_heads</code>)<a class="headerlink" href="#status-printerbio_heads" title="Permanent link">&para;</a></h2>
 <p><code>order</code>, <code>heads</code> (each head: type, toolhead, mounted, active, state, volume
 left, ...), <code>toolhead_order</code>, <code>toolheads</code> (each: display_name, carriage,
-unit, mounted, heads, active_heads, active), <code>active</code>, <code>group</code>, <code>lead</code>,
+unit, mounted, heads, active_heads, active, shares_z, z_tolerance, z_notes),
+each head also has <code>tip_z</code>, <code>active</code>, <code>group</code>, <code>lead</code>,
 <code>mode</code> (single, copy, valves, mix).</p>
 <h2 id="tool-changes-on-the-printess">Tool changes on the Printess<a class="headerlink" href="#tool-changes-on-the-printess" title="Permanent link">&para;</a></h2>
 <p><code>T0</code>/<code>T1</code>/<code>T2</code> work out the whole change before anything moves. If the new
@@ -2199,6 +2211,33 @@ to the side), the stage goes as near as it can and the needle stays raised;
 during a print the change is refused with an error and nothing changes. The
 stage moves before the new head's offsets are applied, so a failed move
 leaves the old head selected as it was.</p>
+<h2 id="heads-that-share-a-lift-one-z">Heads that share a lift (one Z)<a class="headerlink" href="#heads-that-share-a-lift-one-z" title="Permanent link">&para;</a></h2>
+<p>All heads on one <code>[bio_toolhead]</code> go up and down together: a toolhead is
+one Z carriage. On the Printess the left lift carries the left syringe and
+the solenoid valve, and the right lift carries the right syringe alone. On
+the BioTrident every toolhead (and every valve of a multi-valve head) is on
+carriage 0, so the heads there differ only in X and Y.</p>
+<p>A head's tip height is <code>tip_z</code> (from its config, <code>HEAD_SET HEAD=&lt;h&gt;
+TIP_Z=&lt;mm&gt;</code>, or on the Printess minus its Z offset in <code>_HEADS</code>, so a larger
+touch-off height means a lower tip). When two heads on one toolhead differ
+by more than <code>z_tolerance</code>:</p>
+<ul>
+<li><code>HEADS</code> and the toolhead's <code>z_notes</code> say which tip is lower and by how much.</li>
+<li><code>HEADS_Z_CHECK HEAD=&lt;h&gt;</code> (run by <code>T0</code>/<code>T1</code>/<code>T2</code> before anything moves)
+  warns when a head on the same lift hangs below <code>&lt;h&gt;</code>, because it would
+  touch the print. During a print it refuses the change and nothing moves.</li>
+<li>The heads on that toolhead can't print as a group (<code>HEADS_GROUP</code>): they
+  print at one height. Level the tips, then record it with <code>HEAD_SET TIP_Z=</code>.</li>
+</ul>
+<p>Heads on different lifts each keep their own height, as long as the other
+lifts follow the first one. A plain <code>HEADS_GROUP HEADS=left,right</code> is
+refused, because the right lift would stay parked; use <code>HEADS_COPY ON=1</code>,
+which puts the right lift in copy mode at its own needle height (the left
+lift drops by the difference when the right needle is the lower one, so the
+right lift never goes past its top stop). Tool changes (<code>T0</code> then <code>T1</code>) park
+the lift that is not printing and lower the other one to its own height.</p>
+<p>The slicer never asks for a separate Z per head: BioSlicer writes one Z and
+<code>T&lt;n&gt;</code>, and the T macros add each head's offset.</p>
 <h2 id="mixing-ratio-and-gradients">Mixing ratio and gradients<a class="headerlink" href="#mixing-ratio-and-gradients" title="Permanent link">&para;</a></h2>
 <p><code>MIX_RATIO</code> drives a mixing head (two or more syringes feeding one nozzle):
 the ratio between them, the impeller speed, and the ratio leaving the tip
