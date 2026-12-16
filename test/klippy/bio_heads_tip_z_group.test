@@ -1,0 +1,9 @@
+# Valves whose tips differ by more than z_tolerance can't print as a group
+CONFIG bio_heads.cfg
+DICTIONARY atmega2560.dict
+SHOULD_FAIL
+HEAD_SET HEAD=v1 TIP_Z=0
+HEAD_SET HEAD=v2 TIP_Z=0
+HEAD_SET HEAD=v4 TIP_Z=0
+HEAD_SET HEAD=v3 TIP_Z=0.8
+HEADS_GROUP TOOLHEAD=fourv

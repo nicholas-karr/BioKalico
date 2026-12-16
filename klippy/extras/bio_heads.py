@@ -13,6 +13,8 @@
 #   HEAD_STOP HEAD=<h>|ALL=1               pressure off, leaves the group
 #   HEADS_GROUP HEADS=a,b,c [LEAD=a]        print with several heads at once
 #   HEADS_GROUP CLEAR=1                     back to one head
+#   HEADS_Z_CHECK HEAD=<h>                  warn (refuse in a print) if a head on
+#                                           the same lift sits lower than <h>
 #   MIX_RATIO HEAD=<mixing> RATIO=a:b [RPM=] [PURGE=1]
 #   HEADS_GROUP TOOLHEAD=<t>                every head of one toolhead at once
 #   HEADS_SET_ACTIVE HEAD=<h>               (the tool-change macros call it)
@@ -88,13 +90,17 @@ class ManualPlungerCounter:
 class BioToolhead:
     """What one carriage or lift carries: one or more heads."""
 
-    def __init__(self, printer, name, display_name=None, carriage=None, unit=None, note=""):
+    def __init__(self, printer, name, display_name=None, carriage=None, unit=None, note="",
+                 z_tolerance=0.1):
         self.printer = printer
         self.name = name
         self.display_name = display_name or name
         self.carriage = carriage
         self.unit = unit
         self.note = note
+        # all heads on a toolhead move up and down together (one Z): tips
+        # further apart in height than this are reported and refused
+        self.z_tolerance = z_tolerance
         self.heads = []
 
     @classmethod
@@ -104,7 +110,8 @@ class BioToolhead:
                    config.get("display_name", name),
                    config.get("carriage", None),
                    config.get("unit", None),
-                   config.get("note", ""))
+                   config.get("note", ""),
+                   config.getfloat("z_tolerance", 0.1, minval=0.0))
 
     def unit_state(self):
         if not self.unit:
@@ -130,6 +137,10 @@ class BioToolhead:
             "active_heads": active,
             "active": bool(active),
             "note": self.note,
+            # every head on it moves with it: one Z for all of them
+            "shares_z": len(self.heads) > 1,
+            "z_tolerance": self.z_tolerance,
+            "z_notes": heads.z_notes(self.name),
         }
 
 
@@ -166,6 +177,11 @@ class BioHead:
         self.material_group = config.get("material_group", None)
         self.material_slot = config.getint("material_slot", 1, minval=1)
         self.copy_offset = config.getfloatlist("copy_offset", (0.0, 0.0), count=2)
+        # height of this head's tip against the other heads on its toolhead
+        # (mm, + = higher). Heads on one toolhead share its Z, so their tips
+        # must be level to print together. Not set: the Printess's touch-off
+        # offsets (_HEADS macro) are used where they name this head.
+        self.tip_z = config.getfloat("tip_z", None)
         self.camera_crop = config.getfloatlist("camera_crop", None, count=4)
         self.mounted = config.getboolean("mounted", True)
         # a toolhead changed by hand ([toolhead_unit <name>]): usable only
@@ -287,6 +303,7 @@ class BioHead:
             "state": self.state,
             "flow": round(self.flow, 4),
             "copy_offset": list(self.copy_offset),
+            "tip_z": g.tip_z(self),
             "camera_crop": list(self.camera_crop) if self.camera_crop else None,
             "note": self.note,
         }
@@ -336,7 +353,7 @@ class BioHeads:
         self.gcode = gcode
         for cmd in ("HEADS", "HEAD_LOAD", "HEAD_SET", "HEAD_PRIME", "HEAD_PURGE",
                     "HEAD_PULSE", "HEAD_STOP", "HEADS_GROUP", "MIX_RATIO",
-                    "HEADS_SET_ACTIVE"):
+                    "HEADS_SET_ACTIVE", "HEADS_Z_CHECK"):
             gcode.register_command(cmd, getattr(self, "cmd_" + cmd),
                                    desc=getattr(self, "cmd_%s_help" % cmd))
 
@@ -397,7 +414,7 @@ class BioHeads:
             if t not in ths:
                 ths.append(t)
         if len(ths) <= 1:
-            return None
+            return self.level_error(names)
         objs = [self.toolheads[t] for t in ths]
         for t in objs:
             if not t.is_mounted():
@@ -407,6 +424,93 @@ class BioHeads:
             return ("%s are on one carriage: only one of them can print at a time"
                     % " and ".join(t.display_name for t in objs))
         return None
+
+    # -- heights: heads on one toolhead share its Z --
+    def tip_z(self, h):
+        """Height of h's tip on its toolhead (mm, + = higher), or None.
+        tip_z: from the config (HEAD_SET TIP_Z= until a restart), else the
+        Printess's touch-off offsets: _HEADS offsets[h][2] is the lift height
+        at which h's tip touches the stage, so a bigger one is a lower tip."""
+        if getattr(h, "tip_z", None) is not None:
+            return round(h.tip_z, 3)
+        m = self.printer.lookup_object("gcode_macro _HEADS", None)
+        offs = getattr(m, "variables", {}).get("offsets") if m is not None else None
+        try:
+            return round(-float(offs[h.name][2]), 3)
+        except (TypeError, KeyError, IndexError, ValueError, AttributeError):
+            return None
+
+    def _below(self, low, high):
+        """How far low's tip is under high's (mm), None if unknown."""
+        a, b = self.tip_z(low), self.tip_z(high)
+        return None if a is None or b is None else round(b - a, 3)
+
+    def _tol(self, h):
+        t = self.toolheads.get(h.toolhead)
+        return t.z_tolerance if t is not None else 0.1
+
+    def z_notes(self, tname):
+        """Plain sentences for heads on toolhead tname whose tips are not
+        level (they move together, so one of them sits lower)."""
+        t = self.toolheads.get(tname)
+        if t is None:
+            return []
+        hs = [self.heads[n] for n in t.heads if n in self.heads and self.heads[n].is_mounted()
+              and self.tip_z(self.heads[n]) is not None]
+        if len(hs) < 2:
+            return []
+        top = max(hs, key=lambda h: self.tip_z(h))
+        notes = []
+        for h in hs:
+            d = self._below(h, top)
+            if h is not top and d is not None and d > t.z_tolerance:
+                notes.append("%s tip is %.2f mm below %s; they share the %s, so they move up and down together"
+                             % (h.display_name, d, top.display_name, t.display_name))
+        return notes
+
+    def level_error(self, names):
+        """Heads on one toolhead print at one height: refuse tips that are
+        not level."""
+        hs = [self.heads[n] for n in names if self.tip_z(self.heads[n]) is not None]
+        if len(hs) < 2:
+            return None
+        lo = min(hs, key=lambda h: self.tip_z(h))
+        hi = max(hs, key=lambda h: self.tip_z(h))
+        d = self._below(lo, hi)
+        if d is not None and d > self._tol(lo):
+            t = self.toolheads.get(lo.toolhead)
+            return ("%s tip is %.2f mm above %s; they share the %s and print at one height. "
+                    "Level the tips, then record it (HEAD_SET HEAD=%s TIP_Z=...)"
+                    % (hi.display_name, d, lo.display_name, t.display_name if t else lo.toolhead, hi.name))
+        return None
+
+    def drag_notes(self, h):
+        """Heads on h's toolhead whose tip sits lower than h's: they would
+        drag through the print while h prints."""
+        t = self.toolheads.get(h.toolhead)
+        out = []
+        for n in (t.heads if t else []):
+            o = self.heads.get(n)
+            if o is None or o is h or not o.is_mounted():
+                continue
+            d = self._below(o, h)
+            if d is not None and d > t.z_tolerance:
+                out.append("%s tip is %.2f mm below %s and moves with the %s: it would touch the print "
+                           "while %s prints. Level the tips (HEAD_OFFSETS_WIZARD on the Printess) or take it off"
+                           % (o.display_name, d, h.display_name, t.display_name, h.display_name))
+        return out
+
+    def _lifts_follow(self, names):
+        """A syringe group across carriages prints only while the other
+        carriages copy the first one (dual_carriage COPY/MIRROR)."""
+        cs = sorted(set(str(self.toolheads[self.heads[n].toolhead].carriage) for n in names))
+        if len(cs) < 2:
+            return True
+        dc = self.printer.lookup_object("dual_carriage", None)
+        if dc is None:
+            return False
+        st = dc.get_status()
+        return all(st.get("carriage_%s" % c) in ("COPY", "MIRROR") for c in cs[1:])
 
     # -- helpers --
     def ext_stepper(self, name):
@@ -622,8 +726,11 @@ class BioHeads:
                 tbits.append("carriage %s" % t["carriage"])
             if not t["mounted"]:
                 tbits.append("not on the printer")
+            if t["shares_z"]:
+                tbits.append("its heads move up and down together")
             lines.append("%s%s:" % (t["display_name"], (" (" + ", ".join(tbits) + ")") if tbits else ""))
             lines.extend(self._head_lines(st, t["heads"]))
+            lines.extend("  ! " + z for z in t["z_notes"])
         gcmd.respond_info("\n".join(lines))
 
     def _head_lines(self, st, names):
@@ -668,7 +775,7 @@ class BioHeads:
         gcmd.respond_info("%s loaded: %.0f uL%s" % (h.display_name, vol,
                                                     (" of " + mat) if mat else ""))
 
-    cmd_HEAD_SET_help = "Set a head's state. HEAD=<h> [VOLUME=<uL left>] [FLOW=<factor>] [PRESSURE=<kPa>] [ENABLE=0|1]"
+    cmd_HEAD_SET_help = "Set a head's state. HEAD=<h> [VOLUME=<uL left>] [FLOW=<factor>] [PRESSURE=<kPa>] [ENABLE=0|1] [TIP_Z=<mm>]"
 
     def cmd_HEAD_SET(self, gcmd):
         h = self._head(gcmd)
@@ -682,6 +789,20 @@ class BioHeads:
         en = gcmd.get_int("ENABLE", None, minval=0, maxval=1)
         if en is not None:
             h.enabled = bool(en)
+        tip = gcmd.get_float("TIP_Z", None, minval=-50.0, maxval=50.0)
+        if tip is not None:
+            # measured tip height until a restart; tip_z: in the config keeps it
+            h.tip_z = tip
+            t = self.toolheads.get(h.toolhead)
+            unknown = [self.heads[n].display_name for n in (t.heads if t else [])
+                       if n != h.name and n in self.heads and self.tip_z(self.heads[n]) is None]
+            if unknown:
+                gcmd.respond_info(
+                    "%s has no tip height yet, so it isn't compared with %s. "
+                    "Set it with HEAD_SET TIP_Z= (0 for the reference tip)"
+                    % (", ".join(unknown), h.display_name))
+            for z in self.z_notes(h.toolhead):
+                gcmd.respond_info(z)
         kpa = gcmd.get_float("PRESSURE", None, minval=0.0)
         if kpa is not None:
             if h.type != "pneumatic":
@@ -833,6 +954,11 @@ class BioHeads:
         why = self.together_error(names)
         if why:
             raise gcmd.error("These heads can't print at the same time: %s" % why)
+        if not valves and not self._lifts_follow(names):
+            raise gcmd.error(
+                "%s are on separate lifts: the other lifts must follow the first one, each at its own "
+                "needle height, before they print together. On the Printess use HEADS_COPY ON=1"
+                % " and ".join(self.heads[n].display_name for n in names))
         if valves:
             # valves on one carriage (a multi-valve head): HEAD_PULSE GROUP=1
             # fires every enabled one, each prints at its own nozzle
@@ -924,6 +1050,20 @@ class BioHeads:
             self._extrude(h, h.dead_volume_ul, gcmd.get_float("SPEED", 1.0, above=0.0), gcmd)
         gcmd.respond_info("%s: ratio %s, impeller %.0f rpm" % (
             h.display_name, ":".join("%.0f" % (x * 100) for x in h.ratio), h.rpm))
+
+    cmd_HEADS_Z_CHECK_help = "Before a head prints: warn (refuse during a print) if another head on its lift sits lower. HEAD=<h>"
+
+    def cmd_HEADS_Z_CHECK(self, gcmd):
+        h = self._head(gcmd)
+        notes = self.drag_notes(h)
+        if not notes:
+            return
+        ps = self.printer.lookup_object("print_stats", None)
+        state = ps.get_status(self.printer.get_reactor().monotonic()).get("state") if ps else ""
+        if state in ("printing", "paused"):
+            raise gcmd.error("%s can't print: %s. Nothing was changed." % (h.display_name, "; ".join(notes)))
+        for n in notes:
+            gcmd.respond_raw("!! Warning: %s." % n)
 
     cmd_HEADS_SET_ACTIVE_help = "Record the head in use (the T macros call this)"
 

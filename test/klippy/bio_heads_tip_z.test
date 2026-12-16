@@ -1,0 +1,16 @@
+# Valves on one toolhead share one Z: level tips print together, a note
+# shows when one sits lower, and HEADS_Z_CHECK only warns outside a print
+CONFIG bio_heads.cfg
+DICTIONARY atmega2560.dict
+
+HEAD_SET HEAD=v1 TIP_Z=0
+HEAD_SET HEAD=v2 TIP_Z=0
+HEAD_SET HEAD=v4 TIP_Z=0
+HEAD_SET HEAD=v3 TIP_Z=0.05
+HEADS_GROUP TOOLHEAD=fourv
+HEADS_GROUP CLEAR=1
+HEAD_SET HEAD=v3 TIP_Z=0.8
+HEADS
+HEADS_Z_CHECK HEAD=v3
+HEAD_SET HEAD=v3 TIP_Z=0
+HEADS_GROUP TOOLHEAD=fourv
