@@ -231,6 +231,11 @@ class Materials:
             self.cmd_MATERIAL_SET_ACTIVE,
             desc=self.cmd_MATERIAL_SET_ACTIVE_help,
         )
+        gcode.register_command(
+            "MATERIAL_SET_SLOT",
+            self.cmd_MATERIAL_SET_SLOT,
+            desc=self.cmd_MATERIAL_SET_SLOT_help,
+        )
 
     def _load_state(self):
         parser = read_state_file(self.state_file, "materials")
@@ -671,6 +676,45 @@ class Materials:
         self._require_slot(gid, idx)
         if self._active_slot(gid) != idx:
             self.set_active_slot(gid, idx)
+
+    cmd_MATERIAL_SET_SLOT_help = (
+        "Record what a slot holds (GROUP= SLOT= MATERIAL=<id or slicer"
+        " token> [AMOUNT=]), as Mainsail's slot dialog does; MATERIAL="
+        " empties it"
+    )
+
+    def cmd_MATERIAL_SET_SLOT(self, gcmd):
+        # The same change as the materials/set_slot endpoint, for macros
+        # (HEAD_LOAD MATERIAL=) and agents. The slicer's token (what
+        # PRINT_START MATERIALS= lists) is accepted as well as the id.
+        gid = gcmd.get("GROUP")
+        idx = gcmd.get_int("SLOT")
+        self._require_slot(gid, idx)
+        key = gcmd.get("MATERIAL").strip()
+        amount = gcmd.get_float("AMOUNT", None, minval=0.0)
+        rec = self._current_rec(gid, idx)
+        if not key:
+            rec = {field: None for field in SLOT_FIELDS}
+            rec["comments"] = ""
+        else:
+            mid = self.resolve_material(key)
+            if mid is None:
+                raise gcmd.error(
+                    "Unknown material '%s' (the materials are: %s)"
+                    % (key, ", ".join(sorted(self._effective_materials())))
+                )
+            if rec.get("material") != mid or rec.get("date_inserted") is None:
+                rec["date_inserted"] = time.time()
+            if rec.get("material") != mid:
+                rec["color"] = None
+            rec["material"] = mid
+            if amount is not None:
+                rec["amount"] = amount
+        self.slots[(gid, idx)] = rec
+        self._save_state()
+        gcmd.respond_info(
+            "%s slot %d: %s" % (gid, idx, rec.get("material") or "empty")
+        )
 
     cmd_MATERIAL_MARK_USED_help = (
         "Mark a material slot as used now (GROUP= SLOT= [AMOUNT=])"
