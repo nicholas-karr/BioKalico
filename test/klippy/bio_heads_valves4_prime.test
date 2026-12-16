@@ -1,0 +1,6 @@
+# Priming a group of valves is refused (a valve is fired, not primed)
+CONFIG bio_heads.cfg
+DICTIONARY atmega2560.dict
+SHOULD_FAIL
+HEADS_GROUP TOOLHEAD=fourv
+HEAD_PRIME GROUP=1

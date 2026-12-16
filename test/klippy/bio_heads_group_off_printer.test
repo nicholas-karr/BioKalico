@@ -1,0 +1,5 @@
+# Grouping the heads of a toolhead that is off the printer is refused
+CONFIG bio_heads.cfg
+DICTIONARY atmega2560.dict
+SHOULD_FAIL
+HEADS_GROUP TOOLHEAD=tool_off

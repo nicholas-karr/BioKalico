@@ -281,7 +281,7 @@ class BioHead:
             "toolhead": self.toolhead,
             "toolhead_unit": self.toolhead_unit,
             "material": self.material(eventtime),
-            "active": self.name in g.group or self.name == g.active,
+            "active": self.name in g.group or self.name == g.active_name(),
             "lead": self.name == g.lead,
             "enabled": self.enabled,
             "state": self.state,
@@ -501,6 +501,8 @@ class BioHeads:
     def _apply_group(self):
         """Point every group member's plunger at the lead's extrusion."""
         if self.lead is None:
+            for name in self.group:      # a valve group: each valve on or off
+                self.heads[name].state = "in group" if self.heads[name].enabled else "off"
             return
         lead = self.heads[self.lead]
         lead_ext = self._lead_extruder(lead)
@@ -581,10 +583,22 @@ class BioHeads:
         return [self._head(gcmd)]
 
     # -- status --
+    def active_name(self):
+        """The head in use: the one picked last while it is on the printer, else the first head
+        of the toolhead that is on the carriage now (a toolhead was changed by hand or docked)."""
+        h = self.heads.get(self.active)
+        if h is not None and h.is_mounted():
+            return self.active
+        for t in self.toolhead_order:
+            for n in self.toolheads[t].heads:
+                if self.heads[n].is_mounted():
+                    return n
+        return self.active
+
     def get_status(self, eventtime):
         return {
             "order": list(self.order),
-            "active": self.active,
+            "active": self.active_name(),
             "group": list(self.group),
             "lead": self.lead,
             "mode": self.mode,
@@ -694,6 +708,9 @@ class BioHeads:
         self._push(gcmd, "purge")
 
     def _push(self, gcmd, what):
+        if gcmd.get_int("GROUP", 0) and self.group and self.lead is None:
+            raise gcmd.error("The heads printing together are valves: fire them with HEAD_PULSE GROUP=1"
+                             " (a valve is not %sd)" % what)
         targets = self._targets(gcmd)
         group_was = (list(self.group), self.lead, self.mode)
         if self.group and not gcmd.get_int("GROUP", 0):
@@ -774,6 +791,8 @@ class BioHeads:
         if tname not in self.toolheads:
             raise gcmd.error("Unknown toolhead '%s'. Toolheads: %s" % (tname, ", ".join(self.toolhead_order)))
         t = self.toolheads[tname]
+        if not t.is_mounted():
+            raise gcmd.error("%s is not on the printer: put it on the carriage first" % t.display_name)
         names = [n for n in t.heads
                  if self.heads[n].type in ("syringe", "pneumatic", "valve") and self.heads[n].is_mounted()
                  and not (self.heads[n].type == "syringe" and not self.heads[n].extruder_name)]
@@ -822,6 +841,7 @@ class BioHeads:
             if self.mode == "mix":
                 self._end_mix()
             self.group, self.lead, self.mode = names, None, "valves"
+            self.active = names[0]
             for n in names:
                 self.heads[n].enabled = True
                 self.heads[n].state = "in group"

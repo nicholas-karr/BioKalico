@@ -23,8 +23,10 @@ the lab's agents all show and drive the same thing.
 Heads print together (`HEADS_GROUP HEADS=a,b,...`, or every head of one
 toolhead with `HEADS_GROUP TOOLHEAD=<t>`) where the hardware allows it:
 
-- heads on the same toolhead always can (the BioTrident's four-valve head:
-  `HEADS_GROUP TOOLHEAD=valves4`, then `HEAD_PULSE GROUP=1`);
+- heads on the same toolhead always can (the BioTrident's solenoid toolhead
+  with four valves: `HEADS_GROUP TOOLHEAD=solenoid`, then `HEAD_PULSE
+  GROUP=1`; a valve group is fired, not primed, so `HEAD_PRIME GROUP=1` is
+  refused);
 - heads on different toolheads only if every one of those toolheads is on
   the printer and each has its own carriage. The Printess's two lifts can
   (`HEADS_COPY ON=1` prints with both syringes); the BioTrident's toolheads
