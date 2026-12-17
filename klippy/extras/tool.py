@@ -218,12 +218,12 @@ class Tool:
     def activate(self):
         toolhead = self.printer.lookup_object("toolhead")
         gcode = self.printer.lookup_object("gcode")
-        hotend_extruder = toolhead.get_extruder().name
+        hotend_extruder = getattr(toolhead.get_extruder(), "name", None)
         if self.extruder_name and self.extruder_name != hotend_extruder:
             gcode.run_script_from_command(
                 "ACTIVATE_EXTRUDER EXTRUDER='%s'" % (self.extruder_name,)
             )
-        hotend_extruder = toolhead.get_extruder().name
+        hotend_extruder = getattr(toolhead.get_extruder(), "name", None)
         if self.extruder_stepper and hotend_extruder:
             gcode.run_script_from_command(
                 "SYNC_EXTRUDER_MOTION EXTRUDER='%s' MOTION_QUEUE="
@@ -243,7 +243,7 @@ class Tool:
         if self.extruder_stepper:
             toolhead = self.printer.lookup_object("toolhead")
             gcode = self.printer.lookup_object("gcode")
-            hotend_extruder = toolhead.get_extruder().name
+            hotend_extruder = getattr(toolhead.get_extruder(), "name", None)
             gcode.run_script_from_command(
                 "SYNC_EXTRUDER_MOTION EXTRUDER='%s' MOTION_QUEUE="
                 % (self.extruder_stepper_name,)

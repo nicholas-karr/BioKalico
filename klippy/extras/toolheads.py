@@ -123,6 +123,10 @@ class Toolheads:
         # True once the user has set the origin of the mounted head, which
         # only matters for a head that cannot be homed.
         self.origin_set = False
+        # True while X/Y come from a real G28 (not the provisional
+        # mid-travel frame of a head that cannot be homed). Automatic swaps
+        # need it: the docks are at fixed machine positions.
+        self.frame_homed = False
         if not all(h.homeable for h in self.heads.values()):
             self.force_move = self.printer.load_object(config, "force_move")
         self._validate(config)
@@ -491,18 +495,31 @@ class Toolheads:
         self._save_state()
         self._mounted_changed(prev)
 
-    def _mounted_changed(self, prev):
-        # The homed axes belong to the head they were found with.
+    def _mounted_changed(self, prev, keep_position=False):
+        # The homed axes belong to the head they were found with, unless the
+        # printer made the exchange itself from a homed position.
         now = self.mounted_head()
         if now is prev:
             return
         self.origin_set = False
+        if keep_position and self.frame_homed:
+            if now is not None and not now.homeable:
+                self._set_gcode_offset((0.0, 0.0, 0.0))
+            return
         if now is not None and not now.homeable:
             self._provisional_origin()
         elif prev is not None and not prev.homeable:
+            self.frame_homed = False
             toolhead = self.printer.lookup_object("toolhead", None)
             if toolhead is not None:
                 toolhead.get_kinematics().clear_homing_state([0, 1, 2])
+
+    def _xy_homed(self):
+        toolhead = self.printer.lookup_object("toolhead", None)
+        if toolhead is None:
+            return False
+        homed = toolhead.get_status(self.reactor.monotonic())["homed_axes"]
+        return "x" in homed and "y" in homed
 
     def _set_gcode_offset(self, offsets):
         params = {a: "%.6f" % (v,) for a, v in zip("XYZ", offsets)}
@@ -518,6 +535,7 @@ class Toolheads:
         # jog either way from wherever the head is, which is how the user
         # gets it to the place to set the origin.
         self.origin_set = False
+        self.frame_homed = False
         toolhead = self.printer.lookup_object("toolhead")
         status = toolhead.get_status(self.reactor.monotonic())
         mid = []
@@ -536,6 +554,8 @@ class Toolheads:
 
     def _handle_motor_off(self, print_time):
         # Klipper forgets the homed axes now; the head has been let go of.
+        self.frame_homed = False
+
         def restart_origin(eventtime):
             head = self.mounted_head()
             if head is not None and not head.homeable:
@@ -677,6 +697,23 @@ class Toolheads:
     def _swap_to(self, head):
         # Automatic exchange from whatever is mounted to a docked head.
         mounted = self.mounted_head()
+        # Without a head that cannot be homed G28 is not wrapped, so the
+        # homed axes alone say whether the frame is real.
+        homed = (
+            self.frame_homed
+            if self.force_move is not None
+            else self._xy_homed()
+        )
+        if not homed:
+            raise self.printer.command_error(
+                "Automatic toolhead swaps need X and Y homed with G28; the "
+                "current position is not known (%s). Home first, or swap by hand."
+                % (
+                    "provisional origin of " + mounted.display_name
+                    if mounted is not None and not mounted.homeable
+                    else "axes not homed",
+                )
+            )
         prev_dock = None
         if mounted is not None:
             prev_dock = self._dock_for_dropoff(mounted)
@@ -689,7 +726,10 @@ class Toolheads:
             mounted.dock = prev_dock
         head.state = STATE_MOUNTED
         self._save_state()
-        self._mounted_changed(mounted)
+        # The printer moved the head itself, so the carriage position is
+        # still known: keep the homed axes even for a head that cannot be
+        # homed (it still needs TOOLHEAD_SET_ORIGIN before a print).
+        self._mounted_changed(mounted, keep_position=True)
         self.last_error = ""
         self._current_gcmd.respond_info(
             "Toolhead %s mounted" % (head.display_name,)
@@ -979,6 +1019,7 @@ class Toolheads:
         head = self.mounted_head()
         if head is None or head.homeable:
             self.prev_G28(gcmd)
+            self.frame_homed = self._xy_homed()
             return
         if not self.origin_set:
             raise gcmd.error(

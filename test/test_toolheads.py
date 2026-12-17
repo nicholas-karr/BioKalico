@@ -271,6 +271,13 @@ def build(printer, tmp_path, overrides=(), mcu_disconnected=False):
     env.fire("klippy:connect")
     env.fire("klippy:ready")
     env.call = printer.call
+
+    def home():
+        # a real G28: the frame automatic swaps need (docks are at fixed spots)
+        env.toolhead.homed_axes = "xyz"
+        env.call("G28")
+
+    env.home = home
     env.web = lambda path, **params: env.webhooks.endpoints[path](
         FakeWebRequest(params)
     )
@@ -445,6 +452,7 @@ def test_a_corrupt_state_file_falls_back_to_config(tmp_path):
 
 
 def test_swapping_to_a_docked_head_drops_off_before_pickup(env):
+    env.home()
     env.call("SELECT_MATERIAL MATERIAL=FFF_GEL")
     assert env.tc.moves == ["dropoff a dock=2", "pickup b dock=1"]
     assert env.state("gel") == ("mounted", 1)
@@ -466,6 +474,7 @@ def test_material_already_in_place_does_not_move(env):
 
 def test_the_swap_state_is_persisted(tmp_path):
     first = new_env(tmp_path)
+    first.home()
     first.call("SELECT_MATERIAL MATERIAL=FFF_GEL")
     second = new_env(tmp_path)
     assert second.state("gel") == ("mounted", 1)
@@ -473,6 +482,7 @@ def test_the_swap_state_is_persisted(tmp_path):
 
 
 def test_engine_that_forgot_its_tool_is_resynced_before_a_swap(env):
+    env.home()
     env.tc.status = "uninitialized"  # what any g-code error does to it
     env.tc.active_tool = None
     env.call("SELECT_MATERIAL MATERIAL=FFF_GEL")
@@ -480,6 +490,7 @@ def test_engine_that_forgot_its_tool_is_resynced_before_a_swap(env):
 
 
 def test_a_failed_swap_changes_nothing(env):
+    env.home()
     env.tc.fail = Exception("jammed")
     with pytest.raises(Exception, match="jammed"):
         env.call("SELECT_MATERIAL MATERIAL=FFF_GEL")
@@ -491,6 +502,7 @@ def test_a_failed_swap_changes_nothing(env):
 
 
 def test_a_swap_the_engine_swallowed_is_still_a_failure(env):
+    env.home()
     env.tc.swallow = True
     with pytest.raises(Exception, match="Toolhead change failed"):
         env.call("SELECT_MATERIAL MATERIAL=FFF_GEL")
@@ -499,6 +511,7 @@ def test_a_swap_the_engine_swallowed_is_still_a_failure(env):
 
 
 def test_no_free_dock_for_the_outgoing_head_blocks_the_swap(env):
+    env.home()
     env.t.set_state(env.t.heads["syringe"], "docked", 2)
     with pytest.raises(Exception, match="No free dock for PLA head"):
         env.call("SELECT_MATERIAL MATERIAL=FFF_GEL")
@@ -507,6 +520,7 @@ def test_no_free_dock_for_the_outgoing_head_blocks_the_swap(env):
 
 
 def test_select_toolhead(env):
+    env.home()
     env.call("SELECT_TOOLHEAD TOOLHEAD=gel")
     assert env.state("gel") == ("mounted", 1)
     with pytest.raises(Exception, match="Unknown toolhead"):
@@ -1028,3 +1042,12 @@ def test_changing_between_homeable_heads_keeps_the_axes(env):
     env.toolhead.homed_axes = "xyz"
     env.call("TOOLHEAD_SET_STATE TOOLHEAD=gel STATE=mounted")
     assert env.toolhead.kinematics.cleared == []
+
+
+def test_an_automatic_swap_needs_a_real_g28(env):
+    with pytest.raises(Exception, match="need X and Y homed with G28"):
+        env.call("SELECT_TOOLHEAD TOOLHEAD=gel")
+    assert env.state("gel") == ("docked", 1)
+    env.home()
+    env.call("SELECT_TOOLHEAD TOOLHEAD=gel")
+    assert env.state("gel") == ("mounted", 1)
