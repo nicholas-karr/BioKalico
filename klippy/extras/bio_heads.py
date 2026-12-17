@@ -526,9 +526,18 @@ class BioHeads:
             d = self._below(o, h)
             if d is not None and d > t.z_tolerance:
                 out.append("%s tip is %.2f mm below %s and moves with the %s: it would touch the print "
-                           "while %s prints. Level the tips (HEAD_OFFSETS_WIZARD on the Printess) or take it off"
-                           % (o.display_name, d, h.display_name, t.display_name, h.display_name))
+                           "while %s prints. %s, or take it off"
+                           % (o.display_name, d, h.display_name, t.display_name, h.display_name, self._level_hint(o)))
         return out
+
+    def _has_macro(self, name):
+        return self.printer.lookup_object("gcode_macro " + name, None) is not None
+
+    def _level_hint(self, o):
+        # each machine names its own way to level tips (machine differences live in config)
+        if self._has_macro("HEAD_OFFSETS_WIZARD"):
+            return "Level the tips with HEAD_OFFSETS_WIZARD"
+        return "Measure its tip and set it with HEAD_SET HEAD=%s TIP_Z=<mm>" % o.name
 
     def _lifts_follow(self, names):
         """A syringe group across carriages prints only while the other
@@ -1020,8 +1029,9 @@ class BioHeads:
         if not valves and not self._lifts_follow(names):
             raise gcmd.error(
                 "%s are on separate lifts: the other lifts must follow the first one, each at its own "
-                "needle height, before they print together. On the Printess use HEADS_COPY ON=1"
-                % " and ".join(self.heads[n].display_name for n in names))
+                "needle height, before they print together.%s"
+                % (" and ".join(self.heads[n].display_name for n in names),
+                   " Use HEADS_COPY ON=1" if self._has_macro("HEADS_COPY") else ""))
         if valves:
             # valves on one carriage (a multi-valve head): HEAD_PULSE GROUP=1
             # fires every enabled one, each prints at its own nozzle
