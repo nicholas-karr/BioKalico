@@ -1,0 +1,6 @@
+# A valve taken off does not fire
+CONFIG bio_heads_mounted.cfg
+DICTIONARY atmega2560.dict
+SHOULD_FAIL
+HEAD_SET_MOUNTED HEAD=va MOUNTED=0
+HEAD_PULSE HEAD=va

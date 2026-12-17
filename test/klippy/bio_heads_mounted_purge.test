@@ -1,0 +1,7 @@
+# A syringe taken off is not purged
+CONFIG bio_heads_mounted.cfg
+DICTIONARY atmega2560.dict
+SHOULD_FAIL
+HEAD_SET_MOUNTED HEAD=right MOUNTED=0
+HEAD_LOAD HEAD=right VOLUME=2000
+HEAD_PURGE HEAD=right VOLUME=5

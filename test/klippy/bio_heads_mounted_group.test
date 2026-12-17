@@ -1,0 +1,6 @@
+# A head taken off does not join a group
+CONFIG bio_heads_mounted.cfg
+DICTIONARY atmega2560.dict
+SHOULD_FAIL
+HEAD_SET_MOUNTED HEAD=right MOUNTED=0
+HEADS_GROUP HEADS=left,right

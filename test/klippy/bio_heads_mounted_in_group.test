@@ -1,0 +1,8 @@
+# A head printing in a group can't be marked taken off
+CONFIG bio_heads_mounted.cfg
+DICTIONARY atmega2560.dict
+SHOULD_FAIL
+HEAD_SET_MOUNTED HEAD=left MOUNTED=1
+HEAD_SET_MOUNTED HEAD=right MOUNTED=1
+HEADS_GROUP HEADS=left,right
+HEAD_SET_MOUNTED HEAD=right MOUNTED=0

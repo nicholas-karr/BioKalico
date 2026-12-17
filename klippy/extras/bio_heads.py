@@ -18,6 +18,16 @@
 #   MIX_RATIO HEAD=<mixing> RATIO=a:b [RPM=] [PURGE=1]
 #   HEADS_GROUP TOOLHEAD=<t>                every head of one toolhead at once
 #   HEADS_SET_ACTIVE HEAD=<h>               (the tool-change macros call it)
+#   HEAD_SET_MOUNTED HEAD=<h> MOUNTED=0|1   a person took the head off its lift
+#                                           (or put it back); kept across restarts
+#
+# Mounted: `mounted:` in a head's config says the hardware exists (False: a
+# template). A head that exists can still be off the printer: a syringe taken
+# off its lift and left on the bench. HEAD_SET_MOUNTED records that (no
+# motion) in the state file (`state_file:` in [bio_heads], default
+# ~/printer_data/config/bio_heads_state.cfg), so it survives a restart. A head
+# that is not mounted, for either reason, is refused everywhere a head is used:
+# picking it (T0/T1/T2), prime, purge, pulse, a group, copy printing, a print.
 #
 # Toolheads: a toolhead is what one carriage or lift carries, and it can
 # carry several heads ([bio_toolhead <name>] sections; each head names its
@@ -44,7 +54,12 @@
 # Copyright (C) 2026 Nicholas Karr <nick@karrmedia.com>
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
+import configparser
+import logging
 import math
+import os
+
+from . import materials as materials_mod
 
 TYPES = ("syringe", "pneumatic", "valve", "mixing", "uv", "fdm", "camera")
 DISPENSING = ("syringe", "pneumatic", "valve", "mixing")
@@ -212,11 +227,14 @@ class BioHead:
         self.rpm = 0.0
         self.ratio_log = []          # (total_ul at change, ratio)
         self.counter = None
+        # a person took it off its lift (HEAD_SET_MOUNTED MOUNTED=0): the
+        # hardware exists but is not on the printer now
+        self.removed = False
 
     def is_mounted(self):
-        """Hardware exists (mounted:) and, for a hand-changed toolhead, it is
-        on the carriage now."""
-        if not self.mounted:
+        """Hardware exists (mounted:), nobody took it off (HEAD_SET_MOUNTED)
+        and, for a hand-changed toolhead, it is on the carriage now."""
+        if not self.mounted or self.removed:
             return False
         if self.toolhead_unit:
             th = self.printer.lookup_object("toolheads", None)
@@ -224,6 +242,15 @@ class BioHead:
             return unit is not None and getattr(unit, "state", None) == "mounted"
         t = self.heads.toolheads.get(self.toolhead)
         return t.is_mounted() if t is not None else True
+
+    def not_mounted_error(self):
+        """Why this head can't be used now, as one sentence."""
+        if self.removed:
+            return ("%s is not mounted: it was taken off (when it is back on: "
+                    "HEAD_SET_MOUNTED HEAD=%s MOUNTED=1)" % (self.display_name, self.name))
+        if not self.mounted:
+            return "%s is not mounted (its config is a template until the hardware exists)" % self.display_name
+        return "%s is not mounted (its toolhead is not on the printer)" % self.display_name
 
     # -- wiring (klippy:connect) --
     def connect(self):
@@ -294,6 +321,7 @@ class BioHead:
             "type": self.type,
             "tool": self.tool,
             "mounted": self.is_mounted(),
+            "removed": self.removed,
             "toolhead": self.toolhead,
             "toolhead_unit": self.toolhead_unit,
             "material": self.material(eventtime),
@@ -348,12 +376,14 @@ class BioHeads:
         self.mode = "single"      # single | copy | mix
         self.orig_rd = {}         # extruder name -> rotation distance
         self.counters = {}        # extruder name -> PlungerCounter (shared)
+        self.state_file = os.path.expanduser(
+            config.get("state_file", "~/printer_data/config/bio_heads_state.cfg"))
         self.printer.register_event_handler("klippy:connect", self._connect)
         gcode = self.printer.lookup_object("gcode")
         self.gcode = gcode
         for cmd in ("HEADS", "HEAD_LOAD", "HEAD_SET", "HEAD_PRIME", "HEAD_PURGE",
                     "HEAD_PULSE", "HEAD_STOP", "HEADS_GROUP", "MIX_RATIO",
-                    "HEADS_SET_ACTIVE", "HEADS_Z_CHECK"):
+                    "HEADS_SET_ACTIVE", "HEADS_Z_CHECK", "HEAD_SET_MOUNTED"):
             gcode.register_command(cmd, getattr(self, "cmd_" + cmd),
                                    desc=getattr(self, "cmd_%s_help" % cmd))
 
@@ -527,8 +557,34 @@ class BioHeads:
             self.counters[name] = PlungerCounter(self.ext_stepper(name))
         return self.counters[name]
 
+    def _load_state(self):
+        """Heads a person took off, from the state file (kept across restarts)."""
+        parser = materials_mod.read_state_file(self.state_file, "bio_heads")
+        if parser is None:
+            return
+        for section in parser.sections():
+            h = self.heads.get(section.split(None, 1)[-1]) if section.startswith("head ") else None
+            if h is None:
+                continue
+            try:
+                removed = parser.getboolean(section, "removed", fallback=False)
+            except ValueError:
+                continue
+            if removed and not h.mounted:
+                logging.info("bio_heads: %s is a template (mounted: False); ignoring its removed state", h.name)
+                continue
+            h.removed = removed
+
+    def _save_state(self):
+        parser = configparser.ConfigParser(interpolation=None)
+        for name in self.order:
+            parser.add_section("head " + name)
+            parser.set("head " + name, "removed", str(self.heads[name].removed))
+        materials_mod.write_state_file(self.state_file, parser, "bio_heads")
+
     def _connect(self):
         self._link_toolheads()
+        self._load_state()
         for name in self.order:
             h = self.heads[name]
             h.connect()
@@ -726,6 +782,8 @@ class BioHeads:
                 tbits.append("carriage %s" % t["carriage"])
             if not t["mounted"]:
                 tbits.append("not on the printer")
+            elif t["heads"] and all(st["heads"][n].get("removed") for n in t["heads"]):
+                tbits.append("nothing on it")
             if t["shares_z"]:
                 tbits.append("its heads move up and down together")
             lines.append("%s%s:" % (t["display_name"], (" (" + ", ".join(tbits) + ")") if tbits else ""))
@@ -749,7 +807,9 @@ class BioHeads:
                 bits.append("%.0f rpm" % h["impeller_rpm"])
             if h["type"] == "pneumatic":
                 bits.append("%.0f kPa" % h["pressure_kpa"])
-            if not h["mounted"]:
+            if h.get("removed"):
+                bits.append("not mounted (taken off)")
+            elif not h["mounted"]:
                 bits.append("not mounted")
             bits.append(h["state"])
             lines.append("  %s: %s" % (h["display_name"], ", ".join(bits)))
@@ -836,6 +896,9 @@ class BioHeads:
         group_was = (list(self.group), self.lead, self.mode)
         if self.group and not gcmd.get_int("GROUP", 0):
             self._clear_group()
+        for h in targets:
+            if not h.is_mounted():
+                raise gcmd.error(h.not_mounted_error())
         try:
             for h in targets:
                 vol = gcmd.get_float("VOLUME", h.prime_ul if what == "prime" else h.purge_ul,
@@ -871,7 +934,7 @@ class BioHeads:
             if h.type != "valve":
                 raise gcmd.error("%s is not a valve head" % h.display_name)
             if not h.is_mounted():
-                raise gcmd.error("%s is not mounted" % h.display_name)
+                raise gcmd.error(h.not_mounted_error())
         count = gcmd.get_int("COUNT", 1, minval=1, maxval=100)
         width = gcmd.get_int("WIDTH_US", None, minval=100)
         for h in targets:
@@ -945,7 +1008,7 @@ class BioHeads:
             if h.type not in ("syringe", "pneumatic", "valve"):
                 raise gcmd.error("%s (%s) can't print in a group" % (h.display_name, h.type))
             if not h.is_mounted():
-                raise gcmd.error("%s is not mounted" % h.display_name)
+                raise gcmd.error(h.not_mounted_error())
             if h.type == "syringe" and not h.extruder_name:
                 raise gcmd.error("%s's plunger can't follow printing moves (not an extruder)" % h.display_name)
         valves = [n for n in names if self.heads[n].type == "valve"]
@@ -1064,6 +1127,37 @@ class BioHeads:
             raise gcmd.error("%s can't print: %s. Nothing was changed." % (h.display_name, "; ".join(notes)))
         for n in notes:
             gcmd.respond_raw("!! Warning: %s." % n)
+
+    cmd_HEAD_SET_MOUNTED_help = ("A person took a head off its lift (MOUNTED=0) or put it back (MOUNTED=1). "
+                                 "Moves nothing; kept across restarts. HEAD=<h> MOUNTED=0|1")
+
+    def cmd_HEAD_SET_MOUNTED(self, gcmd):
+        h = self._head(gcmd)
+        on = gcmd.get_int("MOUNTED", minval=0, maxval=1)
+        if on and not h.mounted:
+            raise gcmd.error("%s's config says its hardware isn't there (mounted: False): set mounted: True "
+                             "in its [bio_head %s] section first" % (h.display_name, h.name))
+        if not on and h.name in self.group:
+            raise gcmd.error("%s is printing in the group: end the group first (HEADS_GROUP CLEAR=1)"
+                             % h.display_name)
+        ps = self.printer.lookup_object("print_stats", None)
+        state = ps.get_status(self.printer.get_reactor().monotonic()).get("state") if ps else ""
+        if state == "printing":
+            raise gcmd.error("A print is running: mark %s %s after it" % (h.display_name,
+                                                                       "mounted" if on else "removed"))
+        was = h.removed
+        h.removed = not on
+        try:
+            self._save_state()
+        except OSError as e:
+            h.removed = was
+            raise gcmd.error("Unable to save the heads state (%s): nothing changed" % e)
+        if on and not h.is_mounted():
+            gcmd.respond_info("%s marked mounted, but its toolhead is not on the printer" % h.display_name)
+        elif on:
+            gcmd.respond_info("%s marked mounted" % h.display_name)
+        else:
+            gcmd.respond_info("%s marked not mounted (taken off). Nothing moved." % h.display_name)
 
     cmd_HEADS_SET_ACTIVE_help = "Record the head in use (the T macros call this)"
 
