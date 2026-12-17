@@ -275,7 +275,7 @@ class BioHead:
         return self.status(eventtime)
 
     def ul_per_mm(self):
-        return math.pi * (self.barrel_diameter / 2.0) ** 2
+        return math.pi * ((self.barrel_diameter or 8.66) / 2.0) ** 2  # 12-17: a status query before the ready handler crashed Klipper
 
     def dispensed_ul(self):
         if self.counter is None:
