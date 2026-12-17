@@ -113,7 +113,7 @@ class TemplateWrapperJinja:
             msg = "Error loading template '%s' (line: %s): %s" % (
                 name,
                 e.lineno,
-                traceback.format_exception_only(type(e), e)[-1],
+                traceback.format_exception_only(type(e), e)[-1].strip(),
             )
             logging.exception(msg)
             raise printer.config_error(msg)
@@ -126,7 +126,7 @@ class TemplateWrapperJinja:
         except Exception as e:
             msg = "Error evaluating '%s': %s" % (
                 self.name,
-                traceback.format_exception_only(type(e), e)[-1],
+                traceback.format_exception_only(type(e), e)[-1].strip(),
             )
             logging.exception(msg)
             raise self.gcode.error(msg)
@@ -151,7 +151,7 @@ class TemplateWrapperPython:
         except SyntaxError as e:
             msg = "Error compiling expression '%s': %s at line %d column %d" % (
                 self.name,
-                traceback.format_exception_only(type(e), e)[-1],
+                traceback.format_exception_only(type(e), e)[-1].strip(),
                 e.lineno,
                 e.offset,
             )
@@ -197,7 +197,7 @@ class TemplateWrapperPython:
         except Exception as e:
             msg = "Error evaluating '%s': %s" % (
                 self.name,
-                traceback.format_exception_only(type(e), e)[-1],
+                traceback.format_exception_only(type(e), e)[-1].strip(),
             )
             logging.exception(msg)
             raise self.gcode.error(msg)
