@@ -133,6 +133,18 @@ these two use a path relative to the including file instead:
    ```
    (path is relative to `printer.cfg`'s directory, typically
    `~/printer_data/config/`).
+   A machine without some hardware includes only the files it can use
+   instead of the glob, so its people never see commands for hardware it
+   lacks. Printess (no projector, no scan camera):
+   ```
+   [include ../../klipper/biokalico_extras/printer/materials.cfg]
+   [include ../../klipper/biokalico_extras/printer/bioslicer_macros.cfg]
+   [include ../../klipper/biokalico_extras/printer/droplet_macros.cfg]
+   [include ../../klipper/biokalico_extras/printer/timelapse_macros.cfg]
+   ```
+   `bioslicer_macros.cfg` (process parameters and overrides) is needed by
+   every machine that runs BioSlicer jobs; `sla_video_macros.cfg` (projector)
+   and `scan_macros.cfg` (scan camera) only where that hardware exists.
 
 2. **`moonraker.conf` includes.** The Moonraker sections for the items
    below live in `moonraker/*.conf`, not in `moonraker.conf` itself, so they
